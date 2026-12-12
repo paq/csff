@@ -1,6 +1,7 @@
 module Csff.ToolComparison.Shared
 
 open System
+open System.Globalization
 open System.IO
 open System.Reflection
 open System.Text.Json.Nodes
@@ -52,13 +53,22 @@ let text (node: JsonNode) (name: string) =
     | value -> value.GetValue<string>()
 
 let toolResult (repository: JsonNode) (key: string) : JsonNode =
-    let measured = repository["tools"]
-    measured[key]
+    match repository["tools"] with
+    | null -> null
+    | measured -> measured[key]
 
-let medianSeconds (repository: JsonNode) (tool: Tool) =
-    match (toolResult repository tool.Key)["median"] with
+let private measurement (name: string) (repository: JsonNode) (tool: Tool) =
+    match toolResult repository tool.Key with
     | null -> None
-    | value -> Some(value.GetValue<float>())
+    | result ->
+        match result[name] with
+        | null -> None
+        | value -> Some(Double.Parse(value.ToJsonString(), CultureInfo.InvariantCulture))
+
+let medianSeconds (repository: JsonNode) (tool: Tool) = measurement "median" repository tool
+
+/// The median over measured runs of the peak resident set size, in bytes.
+let peakBytes (repository: JsonNode) (tool: Tool) = measurement "peakBytes" repository tool
 
 let repositoriesBySize (results: JsonNode) =
     results["repositories"].AsArray()
@@ -70,6 +80,25 @@ let formatSeconds (value: float) =
     if value < 1.0 then sprintf "%.2f s" value
     elif value < 10.0 then sprintf "%.1f s" value
     else sprintf "%.0f s" value
+
+/// Why a tool has no value for a repository.
+let missing (repository: JsonNode) (tool: Tool) =
+    match toolResult repository tool.Key with
+    | null -> "not measured"
+    | result ->
+        match result["failure"] with
+        | null -> "not measured"
+        | failure -> $"did not finish ({failure.GetValue<string>()})"
+
+let formatBytes (bytes: float) =
+    let megabytes = bytes / 1048576.0
+
+    if megabytes >= 1024.0 then
+        sprintf "%.1f GB" (megabytes / 1024.0)
+    elif megabytes >= 10.0 then
+        sprintf "%.0f MB" megabytes
+    else
+        sprintf "%.1f MB" megabytes
 
 let escape (text: string) =
     text.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;")

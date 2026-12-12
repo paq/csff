@@ -14,9 +14,6 @@ checking an entire tree as fast as possible, not for single-file saves.
 
 ## Benchmarks
 
-Median time to format every `.cs` file in place (without cache) across 8 `dotnet/*`
-repositories:
-
 <!-- tool-comparison:start -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benchmarks/Csff.ToolComparison/results/chart-dark.svg">
