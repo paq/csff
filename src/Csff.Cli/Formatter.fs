@@ -1200,6 +1200,13 @@ type internal Worker(?fileAccess: FileAccessGate, ?buffers: ArrayPool<byte>) =
 
             false
 
+    let conditional (symSets: string array array) (defaultParseComplete: bool) =
+        not defaultParseComplete || (not (isNull symSets) && symSets.Length > 0)
+
+    let reparse (source: string) =
+        Parser.parse source tree
+        requireCompleteParse source |> ignore
+
     let verifyChangedWith
         (retry: bool)
         (filePath: string)
@@ -1285,14 +1292,13 @@ type internal Worker(?fileAccess: FileAccessGate, ?buffers: ArrayPool<byte>) =
 
         if
             isNull unverified
-            || isNull symSets
-            || symSets.Length = 0
+            || not (conditional symSets defaultParseComplete)
             || not (defaultArg secondPrint true)
         then
             unverified
         else
             try
-                Parser.parse source tree
+                reparse source
                 document.Reset()
                 syntax.WhitespaceOnly <- true
 
@@ -2215,11 +2221,14 @@ type internal Worker(?fileAccess: FileAccessGate, ?buffers: ArrayPool<byte>) =
                             RunStats.lapse RunStats.tVerify verifyStart
 
                             let struct (changed, unverified) =
-                                if isNull unverified || isNull symSets || symSets.Length = 0 then
+                                if
+                                    isNull unverified
+                                    || not (conditional symSets defaultParseComplete)
+                                then
                                     struct (changed, unverified)
                                 else
                                     try
-                                        Parser.parse source tree
+                                        reparse source
                                         document.Reset()
                                         syntax.WhitespaceOnly <- true
 

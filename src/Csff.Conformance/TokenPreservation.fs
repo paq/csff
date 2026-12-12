@@ -19014,12 +19014,17 @@ module TokenPreservation =
                                      )))
 
         member this.FastEquivalent(source: string, formatted: string) =
-            this.FastEquivalentCore(source, formatted, false)
+            this.FastEquivalentCore(source, formatted, false, false)
 
         member internal this.FastEquivalentUnrewritten(source: string, formatted: string) =
-            this.FastEquivalentCore(source, formatted, true)
+            this.FastEquivalentCore(source, formatted, true, false)
 
-        member private _.FastEquivalentCore(source: string, formatted: string, recovered: bool) =
+        member internal this.FastEquivalentUnrewrittenAtError(source: string, formatted: string) =
+            this.FastEquivalentCore(source, formatted, true, true)
+
+        member private _.FastEquivalentCore
+            (source: string, formatted: string, recovered: bool, atError: bool)
+            =
             if
                 Object.ReferenceEquals(source, fullyProvenSource)
                 && Object.ReferenceEquals(formatted, fullyProvenFormatted)
@@ -19413,6 +19418,21 @@ module TokenPreservation =
 
                 let identicalRecovery () =
                     recovered
+                    && (not atError
+                        || (let mutable index = 0
+                            let mutable found = false
+
+                            while not found && index < before.TriviaCount do
+                                found <-
+                                    (before.Trivia index).Kind = TriviaKind.ErrorDirectiveTrivia
+                                    && not (
+                                        index < before.LexerBuffer.TriviaCount
+                                        && before.LexerBuffer.IsInactiveDirective index
+                                    )
+
+                                index <- index + 1
+
+                            found))
                     && not tolerant
                     && not permissive
                     && before.RecoveredTokens = after.RecoveredTokens
