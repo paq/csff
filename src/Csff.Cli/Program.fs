@@ -21,7 +21,7 @@ Formats C# only. With no paths, formats the current directory.
   --include-generated   Include generated file names and leading comments
   --no-cache            Neither read nor write the formatting cache
   --cache-path DIR      Store bounded per-input-root caches in DIR
-  --jobs N              Maximum parallel workers (default: processor count up to 8)
+  --jobs N              Maximum parallel workers (default: processor count)
   --help                Show this help"""
 
     let unverifiedExitCode = 3
@@ -44,7 +44,7 @@ Formats C# only. With no paths, formats the current directory.
         let mutable noCache = false
         let mutable includeGenerated = false
         let mutable help = false
-        let mutable jobs = min 8 Environment.ProcessorCount
+        let mutable jobs = Environment.ProcessorCount
         let mutable configPath = None
         let mutable ignorePath = None
         let mutable cachePath = None

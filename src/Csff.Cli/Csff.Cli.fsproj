@@ -29,7 +29,7 @@
     <PackageReference Include="FSharp.Core" />
   </ItemGroup>
   <ItemGroup>
-    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="9" />
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
     <Compile Include="RunStats.fs" />
     <Compile Include="Glob.fs" />
     <Compile Include="Yaml.fs" />

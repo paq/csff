@@ -2803,11 +2803,6 @@ module internal Formatter =
     [<Literal>]
     let private largeFileThreshold = 512 * 1024
 
-    // Check workers retain both parse trees and printer buffers at their high-water
-    // marks. Route larger inputs through the smaller pool before all workers grow.
-    [<Literal>]
-    let private checkLargeFileThreshold = 80L * 1024L
-
     // A prefetched slot retains its largest input for the rest of the run.
     let private checkPrefetchReaders =
         match Int32.TryParse(Environment.GetEnvironmentVariable "CSFF_PREFETCH") with
@@ -3091,7 +3086,6 @@ module internal Formatter =
         let largeFileLimit =
             match largeFileLimitOverride with
             | ValueSome limit -> max 1 limit
-            | ValueNone when check && availGiB >= 16L -> 3
             | ValueNone ->
                 if availGiB >= 16L then
                     min 4 (max 2 (workerCount / 3))
@@ -3208,21 +3202,17 @@ module internal Formatter =
             not (String.IsNullOrEmpty(Environment.GetEnvironmentVariable "CSFF_DIRECT_WORKERS"))
 
         if check || workerCount <= 1 || files.Length < 32 || useDirect then
-            let threshold = if check then checkLargeFileThreshold else int64 largeFileThreshold
-
-            let struct (order, lengths, singleClaimLimit) =
+            let struct (order, lengths, sortedCount) =
                 if workerCount > 1 && files.Length >= 32 then
-                    let struct (o, l, lc) =
-                        scheduleOrderWithKnownLengths files workerCount links knownLengths
-
-                    struct (o, l, max 256 lc)
+                    scheduleOrderWithKnownLengths files workerCount links knownLengths
                 else
                     let struct (o, l) = claimOrderWithLengths files workerCount links
-                    struct (o, l, 4500)
+                    struct (o, l, 0)
 
+            let singleClaimLimit = if files.Length < 32 then 4500 else max 256 sortedCount
             let mutable nextClaim = 0
 
-            let claimWorkerBatch () =
+            let claimBatch () =
                 if workerCount <= 1 then
                     let c = Interlocked.Increment(&nextClaim) - 1
 
@@ -3274,6 +3264,31 @@ module internal Formatter =
                     PrefetchRing(min order.Length (max 256 (workerCount * 128)), buffers)
                 else
                     null
+
+            // Start four groups at progressively smaller files. Only the sorted prefix
+            // is split. Each group gets up to a fifth of the input bytes before it
+            // can help the next, leaving a shared tail to absorb uneven parse costs.
+            // Prefetch requires strictly increasing claims to recycle ring slots.
+            let starts = Array.zeroCreate<int> 4
+
+            if check && isNull ring && workerCount >= 4 && sortedCount > 0 then
+                let mutable total = 0L
+
+                for length in lengths do
+                    total <- total + Math.Clamp(length, 0L, int64 Array.MaxLength)
+
+                let mutable assigned = 0L
+
+                for group = 1 to starts.Length - 1 do
+                    let target = total / 5L * int64 group
+
+                    while nextClaim < sortedCount && assigned < target do
+                        assigned <- assigned + min (int64 Array.MaxLength) lengths[order[nextClaim]]
+                        nextClaim <- nextClaim + 1
+
+                    starts[group] <- nextClaim
+
+            let cursors = Array.copy starts
 
             let prefetchThreads = Array.zeroCreate<Thread> prefetchCount
 
@@ -3376,6 +3391,29 @@ module internal Formatter =
                                     member _.Dispose() = (worker :> IDisposable).Dispose()
                                 }
 
+                            let mutable group =
+                                if starts[starts.Length - 1] = 0 then
+                                    starts.Length - 1
+                                else
+                                    Interlocked.Increment(&workerIdSeq) * starts.Length
+                                    / workerCount
+
+                            let claimWorkerBatch () =
+                                let mutable position = -1
+
+                                while group < starts.Length - 1 && position < 0 do
+                                    let current = Interlocked.Increment(&cursors[group]) - 1
+
+                                    if current < starts[group + 1] then
+                                        position <- current
+                                    else
+                                        group <- group + 1
+
+                                if position < 0 then
+                                    claimBatch ()
+                                else
+                                    struct (position, position)
+
                             let mutable struct (startIdx, endIdx) = claimWorkerBatch ()
                             let mutable finished = false
 
@@ -3395,7 +3433,7 @@ module internal Formatter =
                                         if not (isNull ring) then
                                             ring.Take(claim, worker, cancellationToken)
 
-                                        if hintLength >= threshold then
+                                        if hintLength >= int64 largeFileThreshold then
                                             if
                                                 not (
                                                     runGatedLarge

@@ -3098,6 +3098,31 @@ let private fileTests =
                             (File.ReadAllBytes(Path.Combine(sequential, $"{index}.cs")))
                             "Worker buffers reset fully.")
             }
+            test "parallel checks preserve result order across file size ranges" {
+                withDirectory (fun root ->
+                    for index in 0..63 do
+                        let padding =
+                            match index % 4 with
+                            | 0 -> 180000
+                            | 1 -> 65000
+                            | 2 -> 20000
+                            | _ -> 0
+
+                        let source = String(' ', padding) + $"class C{index}{{}}"
+                        write root ($"{index}.cs") source |> ignore
+
+                    let _, expected = run [| root |] true false false 1
+                    allGood expected
+
+                    Expect.all
+                        expected
+                        (fun result -> result.Changed)
+                        "Every file needs formatting."
+
+                    for jobs in [ 2; 7; 12 ] do
+                        let _, actual = run [| root |] true false false jobs
+                        Expect.equal actual expected "Every input has its own check result.")
+            }
             test "CLI reports I/O failures while still processing other files" {
                 withDirectory (fun root ->
                     let good = write root "good.cs" "class C{}"

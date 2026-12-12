@@ -5687,6 +5687,7 @@ type private DeclarationParser() =
                 discoveryOffset <- 0
 
             ParseStats.lapse ParseStats.tDeclarations walkMark
+            input.EndParse()
         finally
             source <- ""
             tree <- Unchecked.defaultof<_>
