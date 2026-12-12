@@ -318,7 +318,14 @@ module SyntaxPreservation =
 
                             if symbols.Length = 0 then
                                 fastEquivalent <-
-                                    native && tokens.FastEquivalent(defaultExpected, formatted)
+                                    native
+                                    && (if Object.ReferenceEquals(defaultExpected, source) then
+                                            tokens.FastEquivalentUnrewrittenAtError(
+                                                defaultExpected,
+                                                formatted
+                                            )
+                                        else
+                                            tokens.FastEquivalent(defaultExpected, formatted))
 
                                 if fastEquivalent then
                                     provenConfigs.Add(struct (Array.empty, null))

@@ -828,6 +828,66 @@ let tests =
                         "class C\n{\n    void M()\n    {\n#if MDA\n        `\n#endif\n    }\n#if FEATURE\n    static extern void N();   \n#endif\n}\n"
                         "class C\n{\n    void M()\n    {\n#if MDA\n        `\n#endif\n    }\n#if FEATURE\n    static extern void N();\n#endif\n}\n")
             }
+            test "a recovered default configuration requires an active #error and unchanged tokens" {
+                let verifier = SyntaxPreservation.Checker()
+
+                let decide (source: string) (formatted: string) =
+                    verifier.Decide(PrinterOptions.Default, "Header.cs", source, formatted)
+
+                let refused label verdict =
+                    match verdict with
+                    | SyntaxPreservation.Verification.Proven ->
+                        failtest $"{label} must not be proven."
+                    | _ -> ()
+
+                let headed (head: string) (inner: string) (block: string) =
+                    head
+                    + "{\n    class D\n    {\n"
+                    + inner
+                    + "\n        {\n#if X\n"
+                    + block
+                    + "\n#endif\n        }\n    }\n}\n"
+
+                let header = headed "#if X\nclass C\n#else\n#error needs X\n#endif\n"
+                let source = header "        void M()" "            {\n            }"
+
+                Expect.equal
+                    (decide source (header "        void M()" "            { }"))
+                    SyntaxPreservation.Verification.Proven
+                    "Only whitespace moved, with the same tokens and recovery."
+
+                for head in
+                    [
+                        "#if X\nclass C\n#endif\n"
+                        "#if X\nclass C\n#elif Y\n#error needs X\n#endif\n"
+                        "#if X\nclass C\n#else\n#warning needs X\n#endif\n"
+                    ] do
+                    refused
+                        $"A recovered default configuration without an active #error ({head})"
+                        (decide
+                            (headed head "        void M()" "            {\n            }")
+                            (headed head "        void M()" "            { }"))
+
+                refused
+                    "A line break joined where Roslyn's recovery reads it"
+                    (decide
+                        "#if X\nclass  C\n#endif\n{\nrecord\nD(int X);\nclass E{}\n}\n"
+                        "#if X\nclass C\n#endif\n{\n    record D(int X);\n\n    class E { }\n}\n")
+
+                refused
+                    "A token changed where the default parse recovered"
+                    (decide source (header "        void N()" "            { }"))
+
+                refused
+                    "Modifiers sorted where the default parse recovered"
+                    (decide
+                        (header "        static public void M()" "            {\n            }")
+                        (header "        public static void M()" "            { }"))
+
+                refused
+                    "A bad token where the default parse recovered"
+                    (decide source (header "        void M()" "            {\n            }\n`"))
+            }
             test "raw literal member access preserves newlines in force-flat layouts" {
                 for prefix in [ ""; "$" ] do
                     for ending in [ ".Length"; ".Trim().Length" ] do

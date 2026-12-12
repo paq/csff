@@ -384,15 +384,12 @@ let private fileTests =
                         "class C\n{\n    public static int Configuration =>\n#if DEBUG\n        F(1);\n#elif RELEASE\n        F(2);\n#else\n#error Unsupported Configuration\n#endif\n\n    public static bool IsWindows => true;\n#if NET46\n    public static bool IsDesktop => true;\n#endif\n}\n"
                         "Every branch is printed and nothing is dropped."
 
-                    Expect.stringContains
-                        (resultFor "Error.cs").Unverified
-                        "could not be proven to preserve the C# syntax"
-                        "An unproven file is named rather than written."
+                    Expect.isNull (resultFor "Error.cs").Unverified "The error file is proven."
 
                     Expect.equal
                         (File.ReadAllText error)
-                        errorSource
-                        "An unproven file keeps every byte of its own text.")
+                        worker.OutputText
+                        "The CLI writes the printer's output.")
             }
             test "syntax the parser recovers from is reported, not dropped" {
                 withDirectory (fun root ->
@@ -3228,8 +3225,39 @@ let private commandTests =
             test
                 "CLI prints a file unproven where a configuration is not C# again with every token as it went in" {
                 withDirectory (fun root ->
+                    let header = "#if X\nclass C\n#else\n#error Needs X.\n#endif\n"
+
+                    let choice =
+                        "#if X\nclass C\n#elif Y\nclass E\n#else\n#error No class here.\n#endif\n"
+
+                    let body (inner: string) (block: string) =
+                        "{\n    class D\n    {\n        "
+                        + inner
+                        + "\n        {\n#if X\n            "
+                        + block
+                        + "\n#endif\n        }\n    }\n}\n"
+
+                    let original = body "void M()" "{\n            }"
+                    let formatted = body "void M()" "{ }"
+
                     let cases =
                         [
+                            "Header.cs",
+                            header + original,
+                            header + formatted,
+                            "A symbol supplies the class header."
+                            "Choice.cs",
+                            choice + original,
+                            choice + formatted,
+                            "Either symbol supplies a class header."
+                            "HeaderUsings.cs",
+                            "using B;\nusing A;\n" + header + original,
+                            "using B;\nusing A;\n\n" + header + formatted,
+                            "The retry keeps usings in their original order."
+                            "HeaderModifiers.cs",
+                            header + body "static public void M()" "{\n            }",
+                            header + body "static public void M()" "{ }",
+                            "The retry keeps modifiers in their original order."
                             "Usings.cs",
                             "using System.Text;\nusing System;\n#if NEVER\nclass {\n#endif\nclass C {   }\n",
                             "using System.Text;\nusing System;\n#if NEVER\nclass {\n#endif\nclass C { }\n",
@@ -3300,6 +3328,22 @@ let private commandTests =
                             output
                             expected
                             (name + ": --write-stdout prints the same text."))
+            }
+            test "CLI leaves a missing class header unverified without an active #error" {
+                withDirectory (fun root ->
+                    let bare =
+                        "#if X\nclass C\n#endif\n{\n    class D\n    {\n        void M()\n        {\n#if X\n            {\n            }\n#endif\n        }\n    }\n}\n"
+
+                    let path = write root "Bare.cs" bare
+                    let code, _, errors = capture (fun () -> Program.run [| "--no-cache"; path |])
+                    Expect.equal code 3 errors
+
+                    Expect.stringContains
+                        errors
+                        "default configuration"
+                        "The default configuration is the one declined."
+
+                    Expect.equal (File.ReadAllText path) bare "An unproven file is left alone.")
             }
             test "CLI leaves unresolved conflict markers untouched in every output mode" {
                 withDirectory (fun root ->
