@@ -62,7 +62,7 @@ cat path/to/File.cs | csff --write-stdout
 | `--include-generated` | Include files normally skipped as generated. |
 | `--no-cache` | Neither read nor write the formatting cache. |
 | `--cache-path DIR` | Store bounded per-input-root cache files in `DIR`. |
-| `--jobs N` | Maximum number of parallel workers (positive integer; default: processor count). |
+| `--jobs N` | Maximum number of parallel workers (positive integer; default: processor count up to 8). |
 | `-h`, `--help` | Show CLI usage and exit. |
 
 ## Configuration

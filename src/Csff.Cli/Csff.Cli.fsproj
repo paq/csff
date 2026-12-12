@@ -18,7 +18,7 @@
     <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
     <AllowedReferenceRelatedFileExtensions>none</AllowedReferenceRelatedFileExtensions>
     <StripSymbols>true</StripSymbols>
-    <ServerGarbageCollection>true</ServerGarbageCollection>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <OptimizationPreference>Speed</OptimizationPreference>
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
@@ -29,6 +29,7 @@
     <PackageReference Include="FSharp.Core" />
   </ItemGroup>
   <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="9" />
     <Compile Include="RunStats.fs" />
     <Compile Include="Glob.fs" />
     <Compile Include="Yaml.fs" />

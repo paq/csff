@@ -14,7 +14,11 @@ def measure(binary, path):
             _, status, usage = os.wait4(child.pid, 0)
             child.returncode = os.waitstatus_to_exitcode(status)
         log.seek(0)
-        summary = re.search(rb"Checked (\d+) C# files in (\d+)ms \(0 cached, (\d+) changed, (\d+) unverified\)", log.read())
+        summary = re.search(
+            rb"Checked (\d+) C# files in (\d+)ms "
+            rb"\(0 cached, (\d+) changed, (\d+) unverified\)",
+            log.read(),
+        )
         if child.returncode != 1 or not summary:
             raise RuntimeError(f"Unexpected check result for {path}")
         files, ms, changed, unverified = map(int, summary.groups())
@@ -23,7 +27,8 @@ def measure(binary, path):
 
 
 def report(values):
-    cv = statistics.stdev(values) / statistics.mean(values)
+    mean = statistics.mean(values)
+    cv = statistics.stdev(values) / mean if mean else 0
     return f"{statistics.median(values):.2f} (CV {cv:.2%}) {[round(x, 2) for x in values]}"
 
 

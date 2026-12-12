@@ -248,12 +248,12 @@ module internal RunStats =
                     )
                 )
 
-                if lastFileEnd > 0L && markCount >= 4 then
+                if lastFileEnd > 0L && markCount >= 3 then
                     out.WriteLine(
                         String.Format(
                             "run-stats timeline first file starts {0:F1} ms after discovery; last file ends {1:F1} ms before formatting returns",
-                            float (firstFileStart - markTicks[2]) * 1000.0 / frequency,
-                            float (markTicks[3] - lastFileEnd) * 1000.0 / frequency
+                            float (firstFileStart - markTicks[1]) * 1000.0 / frequency,
+                            float (markTicks[2] - lastFileEnd) * 1000.0 / frequency
                         )
                     )
 

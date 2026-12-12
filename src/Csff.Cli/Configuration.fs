@@ -512,7 +512,7 @@ module internal Configuration =
         let mutable seenSection = false
 
         if File.Exists path then
-            for line in File.ReadAllLines path do
+            for line in File.ReadLines path do
                 let text = line.Trim()
 
                 if text.Length > 0 && not (text.StartsWith('#') || text.StartsWith(';')) then

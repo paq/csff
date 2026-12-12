@@ -135,7 +135,7 @@ module internal Discovery =
         let git =
             String.Equals(Path.GetFileName path, ".gitignore", StringComparison.Ordinal)
 
-        for line in File.ReadAllLines path do
+        for line in File.ReadLines path do
             let mutable length = line.Length
 
             let mutable trimming = true

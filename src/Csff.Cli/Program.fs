@@ -21,7 +21,7 @@ Formats C# only. With no paths, formats the current directory.
   --include-generated   Include generated file names and leading comments
   --no-cache            Neither read nor write the formatting cache
   --cache-path DIR      Store bounded per-input-root caches in DIR
-  --jobs N              Maximum parallel workers (default: processor count)
+  --jobs N              Maximum parallel workers (default: processor count up to 8)
   --help                Show this help"""
 
     let unverifiedExitCode = 3
@@ -44,7 +44,7 @@ Formats C# only. With no paths, formats the current directory.
         let mutable noCache = false
         let mutable includeGenerated = false
         let mutable help = false
-        let mutable jobs = Environment.ProcessorCount
+        let mutable jobs = min 8 Environment.ProcessorCount
         let mutable configPath = None
         let mutable ignorePath = None
         let mutable cachePath = None
@@ -318,37 +318,6 @@ Formats C# only. With no paths, formats the current directory.
     let main argv =
         RunStats.mark "main"
 
-        let availBytes = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes
-
-        if availBytes >= 8L * 1024L * 1024L * 1024L then
-            let maxReserveBytes = (availBytes >>> 4) * 9L
-            let mutable started = false
-
-            for struct (totalMB, lohMB) in
-                [|
-                    struct (12288L, 3072L)
-                    struct (10240L, 3072L)
-                    struct (8192L, 2560L)
-                    struct (6144L, 2048L)
-                    struct (4096L, 1536L)
-                    struct (2048L, 768L)
-                    struct (512L, 256L)
-                |] do
-                let totalBytes = totalMB * 1048576L
-
-                if not started && totalBytes <= maxReserveBytes then
-                    try
-                        started <- GC.TryStartNoGCRegion(totalBytes, lohMB * 1048576L, true)
-                    with _ ->
-                        ()
-        elif availBytes >= 4L * 1024L * 1024L * 1024L then
-            try
-                GC.TryStartNoGCRegion(512L * 1024L * 1024L, 256L * 1024L * 1024L, true)
-                |> ignore
-            with _ ->
-                ()
-
-        RunStats.mark "no-GC region start"
         standardError <- Console.OpenStandardError()
         let code = run argv
         RunStats.mark "run returned"

@@ -888,9 +888,12 @@ type DocumentBuffer(?initialCapacity: int) =
         hasShared <- hasShared || document.HasShared
 
         if copiedGroups.Length < document.GroupCount then
-            let capacity = max document.GroupCount (max 16 (copiedGroups.Length * 2))
-            Array.Resize(&copiedGroups, capacity)
-            Array.Resize(&copiedGroupStamps, capacity)
+            // Only entries stamped by this append are read. Discard previous mappings
+            // and clear rented stamps so another document cannot supply a match.
+            PoolArray.grow &copiedGroups 0 document.GroupCount
+
+        if copiedGroupStamps.Length < document.GroupCount then
+            PoolArray.growZeroed &copiedGroupStamps 0 document.GroupCount
 
         copiedGroupStamp <- copiedGroupStamp + 1
 
@@ -1047,6 +1050,8 @@ type DocumentBuffer(?initialCapacity: int) =
             if generated.Length > 0 && generated.Length <= maxPooled then
                 SharedBuckets<char>.Return(generated)
 
+            PoolArray.release &copiedGroups
+            PoolArray.release &copiedGroupStamps
             generated <- Array.empty
             elements <- Array.empty
             count <- 0

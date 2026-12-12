@@ -2803,10 +2803,16 @@ module internal Formatter =
     [<Literal>]
     let private largeFileThreshold = 512 * 1024
 
+    // Check workers retain both parse trees and printer buffers at their high-water
+    // marks. Route larger inputs through the smaller pool before all workers grow.
+    [<Literal>]
+    let private checkLargeFileThreshold = 80L * 1024L
+
+    // A prefetched slot retains its largest input for the rest of the run.
     let private checkPrefetchReaders =
         match Int32.TryParse(Environment.GetEnvironmentVariable "CSFF_PREFETCH") with
         | true, n when n >= 0 -> n
-        | _ -> 2
+        | _ -> 0
 
     let private retireLargeWorker fileAccess (buffers: ArrayPool<byte>) (worker: Worker) =
         if worker.NeedsReset || worker.LastInputLength >= largeFileThreshold then
@@ -3085,6 +3091,7 @@ module internal Formatter =
         let largeFileLimit =
             match largeFileLimitOverride with
             | ValueSome limit -> max 1 limit
+            | ValueNone when check && availGiB >= 16L -> 3
             | ValueNone ->
                 if availGiB >= 16L then
                     min 4 (max 2 (workerCount / 3))
@@ -3201,6 +3208,8 @@ module internal Formatter =
             not (String.IsNullOrEmpty(Environment.GetEnvironmentVariable "CSFF_DIRECT_WORKERS"))
 
         if check || workerCount <= 1 || files.Length < 32 || useDirect then
+            let threshold = if check then checkLargeFileThreshold else int64 largeFileThreshold
+
             let struct (order, lengths, singleClaimLimit) =
                 if workerCount > 1 && files.Length >= 32 then
                     let struct (o, l, lc) =
@@ -3386,7 +3395,7 @@ module internal Formatter =
                                         if not (isNull ring) then
                                             ring.Take(claim, worker, cancellationToken)
 
-                                        if hintLength >= int64 largeFileThreshold then
+                                        if hintLength >= threshold then
                                             if
                                                 not (
                                                     runGatedLarge
