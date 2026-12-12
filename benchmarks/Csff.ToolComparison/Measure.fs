@@ -138,22 +138,31 @@ let private waitForQuiet (limit: float) (maxWait: TimeSpan) =
     | Some first ->
         let watch = Stopwatch.StartNew()
         let mutable load = first
-        let mutable announced = false
+        let mutable lowest = first
+        let mutable reported = TimeSpan.Zero
 
         while load > limit do
             if watch.Elapsed > maxWait then
                 failwithf
-                    "The 1-minute load average stayed above %.2f for %.0f minutes (now %.2f). Stop other work on this host, or pass --max-wait or --max-load."
+                    "The 1-minute load average stayed above %.2f for %.0f minutes (lowest %.2f, now %.2f). Stop other work on this host, or pass --max-wait or --max-load."
                     limit
                     maxWait.TotalMinutes
+                    lowest
                     load
 
-            if not announced then
-                printfn "  waiting for the 1-minute load average (%.2f) to fall to %.2f" load limit
-                announced <- true
+            if watch.Elapsed >= reported then
+                printfn
+                    "  %s waiting for the 1-minute load average (%.2f, lowest %.2f) to fall to %.2f"
+                    (DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture))
+                    load
+                    lowest
+                    limit
+
+                reported <- reported + TimeSpan.FromMinutes 10.0
 
             Thread.Sleep 5000
             load <- loadAverage () |> Option.defaultValue 0.0
+            lowest <- min lowest load
 
         Some load
 
