@@ -24,6 +24,7 @@
     <PackageReference Include="BenchmarkDotNet" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="../../src/Csff.Cli/Csff.Cli.fsproj" />
     <ProjectReference Include="../../src/Csff.Lexer/Csff.Lexer.fsproj" />
     <ProjectReference Include="../../src/Csff.Parser/Csff.Parser.fsproj" />
     <ProjectReference Include="../../src/Csff.Printer/Csff.Printer.fsproj" />

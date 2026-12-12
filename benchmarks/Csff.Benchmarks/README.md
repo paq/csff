@@ -32,3 +32,5 @@ dotnet run -c Release --project benchmarks/Csff.Benchmarks -- --gate --update
 | `--baseline PATH` | Baseline JSON file to compare or update (default: `allocations.json`). |
 
 Exit codes: `0` within baseline, `1` allocation regression, `2` missing baseline entry or invalid arguments.
+
+See [CLI memory benchmarks](memory.md) for pinned corpus workloads and native peak RSS.

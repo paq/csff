@@ -72,3 +72,31 @@ type NestedLambdas() =
 
     [<Benchmark>]
     member _.Format() = pipeline.Format()
+
+[<MemoryDiagnoser>]
+type Corpus() =
+    let stderr = Console.Error
+    let mutable args = Array.empty<string>
+
+    [<Params("Medium", "Large", "AspNetCore", "PowerShell")>]
+    member val Input = "" with get, set
+
+    [<GlobalSetup>]
+    member this.Setup() =
+        let path =
+            Environment.GetEnvironmentVariable("CSFF_" + this.Input.ToUpperInvariant())
+
+        if not (IO.File.Exists path || IO.Directory.Exists path) then
+            invalidOp $"Missing {this.Input} input. See memory.md."
+
+        args <- [| "--check"; "--no-cache"; path |]
+        Console.SetError IO.TextWriter.Null
+
+    [<GlobalCleanup>]
+    member _.Cleanup() = Console.SetError stderr
+
+    [<Benchmark>]
+    member _.Check() =
+        // Every pinned workload contains changes.
+        if Csff.Cli.Program.run args <> 1 then
+            invalidOp "Unexpected check result."
