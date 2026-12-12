@@ -15,11 +15,50 @@ checking an entire tree as fast as possible, not for single-file saves.
 ## Benchmarks
 
 <!-- tool-comparison:start -->
+Median wall-clock time and peak memory (resident set size) to format every `.cs` file in place, without cache, in 8 `dotnet/*` repositories at pinned commits. [How it is measured](benchmarks/Csff.ToolComparison/README.md).
+
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/Csff.ToolComparison/results/chart-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="benchmarks/Csff.ToolComparison/results/chart-light.svg">
-  <img alt="Bar chart of the median time to format every .cs file in 8 dotnet/* repositories, measured on Mac mini, Apple M6. On dotnet/runtime: csff 1.6 s, CSharpier 61 s, dotnet format whitespace 104 s." src="benchmarks/Csff.ToolComparison/results/chart-light.svg" width="840">
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/Csff.ToolComparison/results/time-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="benchmarks/Csff.ToolComparison/results/time-light.svg">
+  <img alt="Bar chart of the median wall-clock seconds to format every .cs file in 8 dotnet/* repositories, measured on Mac mini, Apple M6. On dotnet/runtime: csff 3.7 s, CSharpier 125 s, dotnet format whitespace 311 s." src="benchmarks/Csff.ToolComparison/results/time-light.svg" width="840">
 </picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/Csff.ToolComparison/results/memory-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="benchmarks/Csff.ToolComparison/results/memory-light.svg">
+  <img alt="Bar chart of the median peak resident set size while formatting every .cs file in 8 dotnet/* repositories, measured on Mac mini, Apple M6. On dotnet/runtime: csff 3.8 GB, CSharpier 4.3 GB, dotnet format whitespace 7.3 GB." src="benchmarks/Csff.ToolComparison/results/memory-light.svg" width="840">
+</picture>
+
+<details>
+<summary>Results table</summary>
+
+Median wall-clock time:
+
+| Repository | .cs files | csff | CSharpier | dotnet format whitespace |
+| -- | --: | --: | --: | --: |
+| [dotnet/runtime](https://github.com/dotnet/runtime/tree/a33eebbe8e6cc76c22f30ac9b9f166ac6469d088) | 33,315 | 3.7 s | 125 s | 311 s |
+| [dotnet/roslyn](https://github.com/dotnet/roslyn/tree/c6dae7dd4f51cef1680c6b23ab614394d6989a69) | 18,322 | 1.2 s | 50 s | 46 s |
+| [dotnet/aspnetcore](https://github.com/dotnet/aspnetcore/tree/d7870e7ec8da214eb96f96f5512aad0d89bfef11) | 10,806 | 0.61 s | 22 s | 30 s |
+| [dotnet/maui](https://github.com/dotnet/maui/tree/14c3ea206300852bd96d1504866f3b468901742d) | 10,169 | 0.50 s | 14 s | 18 s |
+| [dotnet/efcore](https://github.com/dotnet/efcore/tree/8859f78f10d013a06385c5817ab318414399f66f) | 5,874 | 0.34 s | 23 s | 32 s |
+| [dotnet/wpf](https://github.com/dotnet/wpf/tree/d1100839f724d4feb24e80a1998486c9a027685e) | 4,541 | 0.56 s | 22 s | 32 s |
+| [dotnet/winforms](https://github.com/dotnet/winforms/tree/b62951ba1586c89e30a199d41286817c86ecf649) | 4,430 | 0.37 s | 17 s | 24 s |
+| [dotnet/BenchmarkDotNet](https://github.com/dotnet/BenchmarkDotNet/tree/0970e24c04628716d06e3969294a4f770e6f661d) | 1,184 | 0.07 s | 2.3 s | 1.9 s |
+
+Median peak resident set size:
+
+| Repository | .cs files | csff | CSharpier | dotnet format whitespace |
+| -- | --: | --: | --: | --: |
+| [dotnet/runtime](https://github.com/dotnet/runtime/tree/a33eebbe8e6cc76c22f30ac9b9f166ac6469d088) | 33,315 | 3.8 GB | 4.3 GB | 7.3 GB |
+| [dotnet/roslyn](https://github.com/dotnet/roslyn/tree/c6dae7dd4f51cef1680c6b23ab614394d6989a69) | 18,322 | 1.8 GB | 4.2 GB | 3.7 GB |
+| [dotnet/aspnetcore](https://github.com/dotnet/aspnetcore/tree/d7870e7ec8da214eb96f96f5512aad0d89bfef11) | 10,806 | 381 MB | 956 MB | 1.5 GB |
+| [dotnet/maui](https://github.com/dotnet/maui/tree/14c3ea206300852bd96d1504866f3b468901742d) | 10,169 | 330 MB | 1.0 GB | 1.1 GB |
+| [dotnet/efcore](https://github.com/dotnet/efcore/tree/8859f78f10d013a06385c5817ab318414399f66f) | 5,874 | 439 MB | 1.2 GB | 3.1 GB |
+| [dotnet/wpf](https://github.com/dotnet/wpf/tree/d1100839f724d4feb24e80a1998486c9a027685e) | 4,541 | 803 MB | 1.3 GB | 3.4 GB |
+| [dotnet/winforms](https://github.com/dotnet/winforms/tree/b62951ba1586c89e30a199d41286817c86ecf649) | 4,430 | 571 MB | 1.1 GB | 2.0 GB |
+| [dotnet/BenchmarkDotNet](https://github.com/dotnet/BenchmarkDotNet/tree/0970e24c04628716d06e3969294a4f770e6f661d) | 1,184 | 97 MB | 793 MB | 319 MB |
+
+</details>
 <!-- tool-comparison:end -->
 
 ## How it works

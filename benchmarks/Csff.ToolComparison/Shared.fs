@@ -93,7 +93,7 @@ let missing (repository: JsonNode) (tool: Tool) =
 let formatBytes (bytes: float) =
     let megabytes = bytes / 1048576.0
 
-    if megabytes >= 1024.0 then
+    if megabytes >= 1000.0 then
         sprintf "%.1f GB" (megabytes / 1024.0)
     elif megabytes >= 10.0 then
         sprintf "%.0f MB" megabytes
