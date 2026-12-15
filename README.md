@@ -14,19 +14,21 @@ checking an entire tree as fast as possible, not for single-file saves.
 
 ## Benchmarks
 
-<!-- tool-comparison:start -->
-Median wall-clock time and peak memory (resident set size) to format every `.cs` file in place, without cache, in 8 `dotnet/*` repositories at pinned commits. [How it is measured](benchmarks/Csff.ToolComparison/README.md).
+Median wall-clock time and peak memory (RSS) to format every `.cs` file in place
+(without cache) across 8 `dotnet/*` repositories at pinned commits
+([methodology](benchmarks/Csff.ToolComparison/README.md)):
 
+<!-- tool-comparison:start -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benchmarks/Csff.ToolComparison/results/time-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="benchmarks/Csff.ToolComparison/results/time-light.svg">
-  <img alt="Bar chart of the median wall-clock seconds to format every .cs file in 8 dotnet/* repositories, measured on Mac mini, Apple M6. On dotnet/runtime: csff 2.6 s, CSharpier 83 s, dotnet format whitespace 183 s." src="benchmarks/Csff.ToolComparison/results/time-light.svg" width="840">
+  <img alt="Bar chart of median wall-clock time to format every .cs file in 8 dotnet/* repositories, measured on Mac mini, Apple M6. On dotnet/runtime: csff 2.6 s, CSharpier 83 s, dotnet format whitespace 183 s." src="benchmarks/Csff.ToolComparison/results/time-light.svg" width="840">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benchmarks/Csff.ToolComparison/results/memory-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="benchmarks/Csff.ToolComparison/results/memory-light.svg">
-  <img alt="Bar chart of the median peak resident set size while formatting every .cs file in 8 dotnet/* repositories, measured on Mac mini, Apple M6. On dotnet/runtime: csff 3.8 GB, CSharpier 4.8 GB, dotnet format whitespace 7.6 GB." src="benchmarks/Csff.ToolComparison/results/memory-light.svg" width="840">
+  <img alt="Bar chart of median peak resident set size while formatting every .cs file in 8 dotnet/* repositories, measured on Mac mini, Apple M6. On dotnet/runtime: csff 3.8 GB, CSharpier 4.8 GB, dotnet format whitespace 7.6 GB." src="benchmarks/Csff.ToolComparison/results/memory-light.svg" width="840">
 </picture>
 
 <details>

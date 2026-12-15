@@ -10,21 +10,17 @@ open Csff.ToolComparison.Shared
 
 let width = 840
 
-/// One measurement the charts compare the tools on.
 [<NoComparison; NoEquality>]
 type Metric =
     {
-        /// The chart files are `{Name}-light.svg` and `{Name}-dark.svg`.
         Name: string
         Title: string
         Subtitle: string
-        /// Describes the measurement in the chart's text alternative.
-        Measures: string
-        Method: string
-        /// The measured value in base units (seconds or bytes).
+        Description: string
+        TableHeading: string
+        FooterMethod: string option
         Value: JsonNode -> Tool -> float option
         Format: float -> string
-        /// Picks the axis unit from the largest value: a divisor and its name.
         Unit: float -> float * string
         AxisLabel: string -> string
         Worse: string
@@ -36,8 +32,9 @@ let time =
         Name = "time"
         Title = "Time to format C# in dotnet/* repositories"
         Subtitle = "Median wall-clock time to format every .cs file in place. Lower is better."
-        Measures = "Median wall-clock seconds to format"
-        Method = "Wall-clock time"
+        Description = "median wall-clock time to format every .cs file"
+        TableHeading = "Median wall-clock time"
+        FooterMethod = None
         Value = medianSeconds
         Format = formatSeconds
         Unit = fun _ -> 1.0, "s"
@@ -52,16 +49,17 @@ let memory =
         Title = "Peak memory to format C# in dotnet/* repositories"
         Subtitle =
             "Median peak resident set size (RSS) while formatting every .cs file in place. Lower is better."
-        Measures = "Median peak resident set size while formatting"
-        Method = "Peak RSS from /usr/bin/time"
+        Description = "median peak resident set size while formatting every .cs file"
+        TableHeading = "Median peak resident set size"
+        FooterMethod = Some "Peak RSS"
         Value = peakBytes
         Format = formatBytes
         Unit =
             fun maximum ->
-                if maximum >= 2.0 * 1073741824.0 then
-                    1073741824.0, "GB"
+                if maximum >= 2.0 * bytesPerGiB then
+                    bytesPerGiB, "GB"
                 else
-                    1048576.0, "MB"
+                    bytesPerMiB, "MB"
         AxisLabel = fun unit -> $"Peak resident set size ({unit})"
         Worse = "more"
         Better = "less"
@@ -142,18 +140,16 @@ let private render (metric: Metric) (results: JsonNode) (theme: Theme) =
     let plotTop = 104.0
     let repositories = repositoriesBySize results
 
-    let value repository tool = metric.Value repository tool
-
     let largest =
         repositories
-        |> Seq.collect (fun repository -> tools |> Seq.choose (value repository))
+        |> Seq.collect (fun repository -> tools |> Seq.choose (metric.Value repository))
         |> Seq.fold max 0.0
 
     let divisor, unit = metric.Unit largest
     let maximum = largest / divisor
 
     let barLabel (repository: JsonNode) (index: int) (measured: float) =
-        match value repository tools[0] with
+        match metric.Value repository tools[0] with
         | Some reference when index > 0 && reference > 0.0 && measured > 0.0 ->
             let comparison =
                 if measured >= reference then
@@ -164,8 +160,7 @@ let private render (metric: Metric) (results: JsonNode) (theme: Theme) =
             $"{metric.Format measured} · {comparison}"
         | _ -> metric.Format measured
 
-    // Widen the axis until every bar's label ends inside the chart, at about 6.5 px a
-    // character of 11 px text.
+    // Widen the axis until every bar's label ends inside the chart (~6.5 px/char at 11 px).
     let room = width - margin - plotLeft - 6.0
 
     let needed =
@@ -174,13 +169,13 @@ let private render (metric: Metric) (results: JsonNode) (theme: Theme) =
             tools
             |> Seq.indexed
             |> Seq.choose (fun (index, tool) ->
-                value repository tool
+                metric.Value repository tool
                 |> Option.map (fun measured ->
                     let labelWidth = float (barLabel repository index measured).Length * 6.5
                     measured / divisor * plotWidth / Math.Max(1.0, room - labelWidth))))
         |> Seq.fold max maximum
 
-    let step = niceStep maximum
+    let step = niceStep needed
     let axisMaximum = Math.Max(step, Math.Ceiling(needed / step) * step)
     let plotBottom = plotTop + float repositories.Length * rowHeight
     let axis value = value / axisMaximum * plotWidth
@@ -217,17 +212,12 @@ let private render (metric: Metric) (results: JsonNode) (theme: Theme) =
     let warmups = settings["warmups"].GetValue<int>()
     let rounds = if warmups = 1 then "round" else "rounds"
 
-    let checkoutLine =
-        "Write mode on a clean checkout of each pinned commit every run, no cache, *.cs files only."
-
-    let quiet =
-        match settings["maxLoadPerCpu"] with
-        | null -> ""
-        | value ->
-            $" Runs start once the 1-minute load average is at most {value.GetValue<float>()} per CPU."
-
     let methodLine =
-        $"{metric.Method}: median of {runs} runs after {warmups} warm-up {rounds}.{quiet}"
+        match metric.FooterMethod with
+        | Some prefix ->
+            $"Clean checkout of each pinned commit per run, no cache, *.cs only. {prefix}, median of {runs} runs after {warmups} warm-up {rounds}."
+        | None ->
+            $"Clean checkout of each pinned commit per run, no cache, *.cs only. Median of {runs} runs after {warmups} warm-up {rounds}."
 
     let stack =
         match settings["dotnetFormatThreadStackBytes"] with
@@ -237,12 +227,15 @@ let private render (metric: Metric) (results: JsonNode) (theme: Theme) =
     let skips =
         repositories
         |> Array.choose (fun repository ->
-            match (toolResult repository "dotnet-format")["skipped"] with
+            match toolResult repository "dotnet-format" with
             | null -> None
-            | files ->
-                let count = files.AsArray().Count
-                let noun = if count = 1 then "file" else "files"
-                Some $"""{count} {noun} in {text repository "name"}""")
+            | result ->
+                match result["skipped"] with
+                | null -> None
+                | files ->
+                    let count = files.AsArray().Count
+                    let noun = if count = 1 then "file" else "files"
+                    Some $"""{count} {noun} in {text repository "name"}""")
         |> fun parts -> String.Join(" and ", parts)
 
     let noteLines =
@@ -259,7 +252,7 @@ let private render (metric: Metric) (results: JsonNode) (theme: Theme) =
                 + $"{files} that crash it."
             ]
 
-    let footerLines = [ machineLine; toolLine; checkoutLine; methodLine ] @ noteLines
+    let footerLines = [ machineLine; toolLine; methodLine ] @ noteLines
     let footerTop = plotBottom + 60.0
     let height = footerTop + float footerLines.Length * 18.0 + 16.0
 
@@ -269,9 +262,9 @@ let private render (metric: Metric) (results: JsonNode) (theme: Theme) =
             let parts =
                 tools
                 |> Seq.map (fun tool ->
-                    match value repository tool with
+                    match metric.Value repository tool with
                     | Some measured -> $"{tool.Label} {metric.Format measured}"
-                    | None -> $"{tool.Label} failed")
+                    | None -> $"{tool.Label} {missing repository tool}")
 
             text repository "name" + ": " + String.Join(", ", parts))
         |> fun lines -> String.Join("; ", lines)
@@ -288,8 +281,11 @@ let private render (metric: Metric) (results: JsonNode) (theme: Theme) =
     add
         $"<title id=\"title\">{escape metric.Title}: csff, CSharpier and dotnet format whitespace</title>"
 
+    let description =
+        string (Char.ToUpperInvariant metric.Description[0]) + metric.Description[1..]
+
     add
-        $"<desc id=\"desc\">{escape metric.Measures}, lower is better. {escape summary}. {escape machineLine}.</desc>"
+        $"<desc id=\"desc\">{escape description}, lower is better. {escape summary}. {escape machineLine}.</desc>"
 
     add (
         sprintf
@@ -387,7 +383,7 @@ let private render (metric: Metric) (results: JsonNode) (theme: Theme) =
         for index, tool in Array.indexed tools do
             let y = groupTop + float index * (barHeight + barGap)
 
-            match value repository tool with
+            match metric.Value repository tool with
             | Some measured ->
                 let w = Math.Max(2.0, scale measured)
                 let r = Math.Min(4.0, Math.Min(w / 2.0, barHeight / 2.0))

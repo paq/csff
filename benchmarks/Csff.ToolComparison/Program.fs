@@ -70,7 +70,7 @@ let main argv =
 
     let number (text: string) =
         match Double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture) with
-        | true, value when value > 0.0 -> Some value
+        | true, value when Double.IsFinite value && value > 0.0 -> Some value
         | _ -> None
 
     let list (text: string) =
@@ -101,25 +101,46 @@ let main argv =
 
             match flag with
             | "--repos" ->
-                settings <-
-                    { settings with
-                        Repositories = list value |> Array.map Measure.parseRepository
-                    }
+                let parsed = list value |> Array.map Measure.parseRepository
+
+                if Array.isEmpty parsed then
+                    error <- "--repos takes at least one repository name."
+                else
+                    match
+                        parsed
+                        |> Array.tryPick (function
+                            | Error message -> Some message
+                            | Ok _ -> None)
+                    with
+                    | Some message -> error <- message
+                    | None ->
+                        settings <-
+                            { settings with
+                                Repositories =
+                                    parsed
+                                    |> Array.choose (function
+                                        | Ok repo -> Some repo
+                                        | Error _ -> None)
+                            }
             | "--tools" ->
                 let keys = list value
 
-                match
-                    keys
-                    |> Array.tryFind (fun key ->
-                        not (tools |> Array.exists (fun tool -> tool.Key = key)))
-                with
-                | Some key ->
-                    error <- $"--tools takes csff, csharpier and dotnet-format, not {key}."
-                | None ->
-                    settings <-
-                        { settings with
-                            Tools = tools |> Array.filter (fun tool -> Array.contains tool.Key keys)
-                        }
+                if Array.isEmpty keys then
+                    error <- "--tools takes at least one of csff, csharpier and dotnet-format."
+                else
+                    match
+                        keys
+                        |> Array.tryFind (fun key ->
+                            not (tools |> Array.exists (fun tool -> tool.Key = key)))
+                    with
+                    | Some key ->
+                        error <- $"--tools takes csff, csharpier and dotnet-format, not {key}."
+                    | None ->
+                        settings <-
+                            { settings with
+                                Tools =
+                                    tools |> Array.filter (fun tool -> Array.contains tool.Key keys)
+                            }
             | "--max-load" ->
                 match number value with
                 | Some load -> settings <- { settings with MaxLoad = load }
@@ -156,11 +177,12 @@ let main argv =
                         Csff = Some(Path.GetFullPath value)
                     }
             | "--readme" -> readmes <- Path.GetFullPath value :: readmes
-            | _ ->
+            | "--csharpier-version" ->
                 settings <-
                     { settings with
                         CSharpierVersion = value
                     }
+            | _ -> ()
         else
             index <- index + 1
 

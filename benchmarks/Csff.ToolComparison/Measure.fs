@@ -12,8 +12,6 @@ open System.Text.RegularExpressions
 open System.Threading
 open Csff.ToolComparison.Shared
 
-/// Repositories under github.com/dotnet and the commits they are measured at. Pinning keeps
-/// reruns comparable: a new run formats exactly the same files as the published one.
 let pinnedRepositories =
     [|
         "runtime", "a33eebbe8e6cc76c22f30ac9b9f166ac6469d088"
@@ -26,17 +24,21 @@ let pinnedRepositories =
         "BenchmarkDotNet", "0970e24c04628716d06e3969294a4f770e6f661d"
     |]
 
-/// Reads `name`, `name@commit` or `name@HEAD` (the default branch's latest commit). A bare
-/// name of a pinned repository uses its pinned commit.
 let parseRepository (spec: string) =
     match spec.Split('@', 2) with
-    | [| name; "HEAD" |] -> name, None
-    | [| name; commit |] -> name, Some commit
+    | [| name; _ |] when String.IsNullOrEmpty name ->
+        Error $"Invalid repository specification '{spec}'."
+    | [| name; "HEAD" |] -> Ok(name, None)
+    | [| _; commit |] when String.IsNullOrEmpty commit ->
+        Error $"Missing commit in repository specification '{spec}'."
+    | [| name; commit |] -> Ok(name, Some commit)
     | _ ->
-        spec,
-        pinnedRepositories
-        |> Array.tryFind (fun (name, _) -> name = spec)
-        |> Option.map snd
+        Ok(
+            spec,
+            pinnedRepositories
+            |> Array.tryFind (fun (name, _) -> name = spec)
+            |> Option.map snd
+        )
 
 let private dotnetFormatStackBytes = 64 * 1024 * 1024
 
@@ -94,7 +96,12 @@ let private read (file: string) (arguments: string list) (directory: string) =
     error.Wait()
 
     if proc.ExitCode <> 0 then
-        failwithf "%s exited with %d." (describe file arguments) proc.ExitCode
+        let stderr = error.Result.Trim()
+
+        if stderr.Length > 0 then
+            failwithf "%s exited with %d: %s" (describe file arguments) proc.ExitCode stderr
+        else
+            failwithf "%s exited with %d." (describe file arguments) proc.ExitCode
 
     text
 
@@ -115,7 +122,6 @@ module private Native =
     [<DllImport("libc", EntryPoint = "getloadavg")>]
     extern int getloadavg(double[] values, int count)
 
-/// The 1-minute load average, where the OS reports one.
 let private loadAverage () =
     if OperatingSystem.IsWindows() then
         None
@@ -130,44 +136,41 @@ let private loadAverage () =
         with _ ->
             None
 
-/// Blocks until the 1-minute load average is at most `limit`, so that other work on the host
-/// does not slow the measured run. Returns the load average the run starts at.
 let private waitForQuiet (limit: float) (maxWait: TimeSpan) =
-    match loadAverage () with
-    | None -> None
-    | Some first ->
-        let watch = Stopwatch.StartNew()
-        let mutable load = first
-        let mutable lowest = first
-        let mutable reported = TimeSpan.Zero
+    let rec loop (watch: Stopwatch) (lowest: float) (reported: TimeSpan) (load: float) =
+        if load <= limit then
+            Some load
+        elif watch.Elapsed > maxWait then
+            failwithf
+                "The 1-minute load average stayed above %.2f for %g minutes (lowest %.2f, now %.2f). Stop other work on this host, or pass --max-wait or --max-load."
+                limit
+                maxWait.TotalMinutes
+                lowest
+                load
+        else
+            let nextReport =
+                if watch.Elapsed >= reported then
+                    printfn
+                        "  %s waiting for the 1-minute load average (%.2f, lowest %.2f) to fall to %.2f"
+                        (DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture))
+                        load
+                        lowest
+                        limit
 
-        while load > limit do
-            if watch.Elapsed > maxWait then
-                failwithf
-                    "The 1-minute load average stayed above %.2f for %.0f minutes (lowest %.2f, now %.2f). Stop other work on this host, or pass --max-wait or --max-load."
-                    limit
-                    maxWait.TotalMinutes
-                    lowest
-                    load
-
-            if watch.Elapsed >= reported then
-                printfn
-                    "  %s waiting for the 1-minute load average (%.2f, lowest %.2f) to fall to %.2f"
-                    (DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture))
-                    load
-                    lowest
-                    limit
-
-                reported <- reported + TimeSpan.FromMinutes 10.0
+                    watch.Elapsed + TimeSpan.FromMinutes 10.0
+                else
+                    reported
 
             Thread.Sleep 5000
-            load <- loadAverage () |> Option.defaultValue 0.0
-            lowest <- min lowest load
 
-        Some load
+            match loadAverage () with
+            | None -> None
+            | Some current -> loop watch (min lowest current) nextReport current
 
-/// How to read the peak resident set size of the measured process tree: `/usr/bin/time -l`
-/// reports bytes on macOS and BSD, GNU `/usr/bin/time -v` kilobytes on Linux.
+    loadAverage ()
+    |> Option.bind (fun first -> loop (Stopwatch.StartNew()) first TimeSpan.Zero first)
+
+// `/usr/bin/time -l` reports bytes on macOS/BSD; GNU `/usr/bin/time -v` reports kilobytes.
 [<NoComparison; NoEquality>]
 type private PeakMemory =
     {
@@ -225,22 +228,39 @@ let private timed
     let gate = obj ()
     let mutable peak = None
 
-    let receive (line: string) =
+    let receive (fromStderr: bool) (line: string) =
         if not (isNull line) then
             lock gate (fun () ->
-                match peakMemory with
-                | Some memory when memory.Pattern.IsMatch line ->
-                    let value = Int64.Parse(memory.Pattern.Match(line).Groups[1].Value)
-                    peak <- Some(value * memory.Multiplier)
-                | _ ->
+                let matchedPeak =
+                    if fromStderr then
+                        match peakMemory with
+                        | Some memory ->
+                            let matched = memory.Pattern.Match line
+
+                            if matched.Success then
+                                let value =
+                                    Int64.Parse(
+                                        matched.Groups[1].Value,
+                                        CultureInfo.InvariantCulture
+                                    )
+
+                                peak <- Some(value * memory.Multiplier)
+                                true
+                            else
+                                false
+                        | None -> false
+                    else
+                        false
+
+                if not matchedPeak then
                     tail.Enqueue line
 
                     if tail.Count > 200 then
                         tail.Dequeue() |> ignore)
 
     use proc = new Process(StartInfo = start)
-    proc.OutputDataReceived.Add(fun event -> receive event.Data)
-    proc.ErrorDataReceived.Add(fun event -> receive event.Data)
+    proc.OutputDataReceived.Add(fun event -> receive false event.Data)
+    proc.ErrorDataReceived.Add(fun event -> receive true event.Data)
     let watch = Stopwatch.StartNew()
     proc.Start() |> ignore
     proc.BeginOutputReadLine()
@@ -265,7 +285,7 @@ let private median (values: float list) =
         (sorted[middle - 1] + sorted[middle]) / 2.0
 
 let private gigabytes (bytes: int64) =
-    sprintf "%.0f GB" (float bytes / 1073741824.0)
+    sprintf "%.0f GB" (float bytes / bytesPerGiB)
 
 let private machine () =
     let os = RuntimeInformation.OSDescription
@@ -401,8 +421,6 @@ let private csffCommit (root: string) =
         | Some "" -> commit
         | _ -> commit + "-dirty"
 
-/// Checks out `commit` (or the default branch's latest commit) in a shallow clone under
-/// `work`, fetching only that commit.
 let private checkout (work: string) (name: string) (commit: string option) =
     let directory = Path.Combine(work, "repos", name)
 
@@ -420,8 +438,8 @@ let private checkout (work: string) (name: string) (commit: string option) =
             None
 
     match commit, head with
-    | Some wanted, Some current when current = wanted -> ()
-    | None, Some _ -> ()
+    | Some wanted, Some current when current.Equals(wanted, StringComparison.OrdinalIgnoreCase) ->
+        ()
     | _ ->
         let target = commit |> Option.defaultValue "HEAD"
         printfn "Fetching dotnet/%s at %s" name target
@@ -438,7 +456,6 @@ let private csharpFiles (directory: string) =
         .Split('\000', StringSplitOptions.RemoveEmptyEntries)
         .Length
 
-/// Returns the clone to its pinned commit exactly, as a fresh checkout would be.
 let private restore (directory: string) =
     read "git" [ "reset"; "--hard"; "--quiet" ] directory |> ignore
     read "git" [ "clean"; "-fdxq" ] directory |> ignore
@@ -482,8 +499,14 @@ let private array (values: 'T seq) =
 let private resultsPath (settings: Settings) =
     Path.Combine(settings.Output, "results.json")
 
-/// The results to add to: a fresh document, or the saved one when only some tools are measured
-/// again, so that a csff change can be measured without rerunning the slower tools.
+let private ensureObject (parent: JsonObject) (key: string) =
+    match parent[key] with
+    | :? JsonObject as existing -> existing
+    | _ ->
+        let fresh = JsonObject()
+        parent[key] <- fresh
+        fresh
+
 let private startingResults (settings: Settings) =
     if settings.Tools.Length = tools.Length then
         JsonObject()
@@ -512,14 +535,15 @@ let run (settings: Settings) =
         | None when measuring "csff" -> buildCsff root
         | None -> ""
 
+    let ignoreFile = Path.Combine(work, "csharpier-csharp-only.ignore")
+
     let csharpier =
         if measuring "csharpier" then
+            File.WriteAllText(ignoreFile, csharpOnlyIgnore)
             installCSharpier root work settings.CSharpierVersion
         else
             ""
 
-    let ignoreFile = Path.Combine(work, "csharpier-csharp-only.ignore")
-    File.WriteAllText(ignoreFile, csharpOnlyIgnore)
     let dotnet = dotnetHost ()
 
     if peakMemory.IsNone then
@@ -560,15 +584,8 @@ let run (settings: Settings) =
     results["date"] <- JsonValue.Create today
     results["machine"] <- machine ()
 
-    let toolVersions =
-        match results["tools"] with
-        | :? JsonObject as existing -> existing
-        | _ -> JsonObject()
-
-    let dates =
-        match results["dates"] with
-        | :? JsonObject as existing -> existing
-        | _ -> JsonObject()
+    let toolVersions = ensureObject results "tools"
+    let dates = ensureObject results "dates"
 
     for tool in settings.Tools do
         dates[tool.Key] <- JsonValue.Create today
@@ -587,8 +604,6 @@ let run (settings: Settings) =
             toolVersions["dotnet-sdk"] <-
                 JsonValue.Create((read dotnet [ "--version" ] work).Trim())
 
-    results["tools"] <- toolVersions.DeepClone()
-    results["dates"] <- dates.DeepClone()
     let maxWait = TimeSpan.FromMinutes settings.MaxWaitMinutes
     let loadLimit = settings.MaxLoad * float Environment.ProcessorCount
     let options = JsonObject()
@@ -705,7 +720,7 @@ let run (settings: Settings) =
                         failures[tool.Key] <- $"exit {outcome.ExitCode}"
                         eprintfn "  %s failed on dotnet/%s:" tool.Label name
 
-                        for line in outcome.Tail |> List.rev |> List.truncate 20 |> List.rev do
+                        for line in outcome.Tail |> List.rev |> List.truncate 50 |> List.rev do
                             eprintfn "    %s" line
                     else
                         outcome.Tail
@@ -741,10 +756,12 @@ let run (settings: Settings) =
             node["seconds"] <-
                 array (seconds[tool.Key] |> Seq.map (fun value -> Math.Round(value, 4)))
 
-            node["peakBytesRuns"] <- array peaks[tool.Key]
+            if peaks[tool.Key].Count > 0 then
+                node["peakBytesRuns"] <- array peaks[tool.Key]
 
-            node["loadAverages"] <-
-                array (loads[tool.Key] |> Seq.map (fun value -> Math.Round(value, 2)))
+            if loads[tool.Key].Count > 0 then
+                node["loadAverages"] <-
+                    array (loads[tool.Key] |> Seq.map (fun value -> Math.Round(value, 2)))
 
             node["exitCodes"] <- array exits[tool.Key]
 

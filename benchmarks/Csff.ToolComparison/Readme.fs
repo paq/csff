@@ -27,7 +27,7 @@ let private description (metric: Chart.Metric) (results: JsonNode) =
         |> fun parts -> String.Join(", ", parts)
 
     let opening =
-        $"Bar chart of the {metric.Measures.ToLowerInvariant()} every .cs file in {repositories.Length} dotnet/* repositories"
+        $"Bar chart of {metric.Description} in {repositories.Length} dotnet/* repositories"
         + (if place = "" then "." else $", measured on {place}.")
 
     match Array.tryHead repositories with
@@ -59,11 +59,14 @@ let private cell (metric: Chart.Metric) (repository: JsonNode) (tool: Tool) =
     | Some value -> metric.Format value
     | None -> "–"
 
-let private table (metric: Chart.Metric) (heading: string) (results: JsonNode) =
+let private table (metric: Chart.Metric) (results: JsonNode) =
     let header =
         "| Repository | .cs files | "
         + String.Join(" | ", tools |> Array.map (fun tool -> tool.Label))
         + " |"
+
+    let separator =
+        "| -- | --: | " + String.Join(" | ", Array.replicate tools.Length "--:") + " |"
 
     let rows =
         repositoriesBySize results
@@ -81,7 +84,12 @@ let private table (metric: Chart.Metric) (heading: string) (results: JsonNode) =
             + " |")
         |> List.ofArray
 
-    [ heading; ""; header; "| -- | --: | --: | --: | --: |" ] @ rows
+    [ metric.TableHeading + ":"; ""; header; separator ] @ rows
+
+let private joinSections (sections: string list list) =
+    sections
+    |> List.mapi (fun index lines -> if index = 0 then lines else "" :: lines)
+    |> List.concat
 
 let private block (results: JsonNode) (output: string) (readme: string) (newLine: string) =
     let relative (file: string) =
@@ -90,24 +98,17 @@ let private block (results: JsonNode) (output: string) (readme: string) (newLine
             .Replace('\\', '/')
         |> escape
 
-    let count = (repositoriesBySize results).Length
-    let tool = relative "../README.md"
+    let pictures =
+        Chart.metrics |> List.map (fun metric -> picture metric results relative)
 
-    let lines =
-        [
-            $"Median wall-clock time and peak memory (resident set size) to format every `.cs` file in place, without cache, in {count} `dotnet/*` repositories at pinned commits. [How it is measured]({tool})."
-            ""
-        ]
-        @ picture Chart.time results relative
-        @ [ "" ]
-        @ picture Chart.memory results relative
-        @ [ ""; "<details>"; "<summary>Results table</summary>"; "" ]
-        @ table Chart.time "Median wall-clock time:" results
-        @ [ "" ]
-        @ table Chart.memory "Median peak resident set size:" results
+    let tables = Chart.metrics |> List.map (fun metric -> table metric results)
+
+    let details =
+        [ "<details>"; "<summary>Results table</summary>"; "" ]
+        @ joinSections tables
         @ [ ""; "</details>" ]
 
-    String.Join(newLine, lines)
+    String.Join(newLine, joinSections (pictures @ [ details ]))
 
 let update (results: JsonNode) (output: string) (readme: string) =
     let path = Path.GetFullPath readme

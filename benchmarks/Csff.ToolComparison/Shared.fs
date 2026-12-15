@@ -57,17 +57,29 @@ let toolResult (repository: JsonNode) (key: string) : JsonNode =
     | null -> null
     | measured -> measured[key]
 
+let bytesPerMiB = 1048576.0
+let bytesPerGiB = 1073741824.0
+
+let private numeric (node: JsonNode) =
+    let value = node.AsValue()
+
+    match value.TryGetValue<float>() with
+    | true, number -> number
+    | _ ->
+        match value.TryGetValue<int64>() with
+        | true, number -> float number
+        | _ -> float (value.GetValue<int>())
+
 let private measurement (name: string) (repository: JsonNode) (tool: Tool) =
     match toolResult repository tool.Key with
     | null -> None
     | result ->
         match result[name] with
         | null -> None
-        | value -> Some(Double.Parse(value.ToJsonString(), CultureInfo.InvariantCulture))
+        | value -> Some(numeric value)
 
 let medianSeconds (repository: JsonNode) (tool: Tool) = measurement "median" repository tool
 
-/// The median over measured runs of the peak resident set size, in bytes.
 let peakBytes (repository: JsonNode) (tool: Tool) = measurement "peakBytes" repository tool
 
 let repositoriesBySize (results: JsonNode) =
@@ -81,7 +93,6 @@ let formatSeconds (value: float) =
     elif value < 10.0 then sprintf "%.1f s" value
     else sprintf "%.0f s" value
 
-/// Why a tool has no value for a repository.
 let missing (repository: JsonNode) (tool: Tool) =
     match toolResult repository tool.Key with
     | null -> "not measured"
@@ -91,10 +102,10 @@ let missing (repository: JsonNode) (tool: Tool) =
         | failure -> $"did not finish ({failure.GetValue<string>()})"
 
 let formatBytes (bytes: float) =
-    let megabytes = bytes / 1048576.0
+    let megabytes = bytes / bytesPerMiB
 
     if megabytes >= 1000.0 then
-        sprintf "%.1f GB" (megabytes / 1024.0)
+        sprintf "%.1f GB" (bytes / bytesPerGiB)
     elif megabytes >= 10.0 then
         sprintf "%.0f MB" megabytes
     else
