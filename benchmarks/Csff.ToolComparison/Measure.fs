@@ -9,19 +9,36 @@ open System.Runtime.InteropServices
 open System.Text.Json
 open System.Text.Json.Nodes
 open System.Text.RegularExpressions
+open System.Threading
 open Csff.ToolComparison.Shared
 
-let defaultRepositories =
+let pinnedRepositories =
     [|
-        "runtime"
-        "roslyn"
-        "aspnetcore"
-        "efcore"
-        "maui"
-        "winforms"
-        "wpf"
-        "BenchmarkDotNet"
+        "runtime", "a33eebbe8e6cc76c22f30ac9b9f166ac6469d088"
+        "roslyn", "c6dae7dd4f51cef1680c6b23ab614394d6989a69"
+        "aspnetcore", "d7870e7ec8da214eb96f96f5512aad0d89bfef11"
+        "efcore", "8859f78f10d013a06385c5817ab318414399f66f"
+        "maui", "14c3ea206300852bd96d1504866f3b468901742d"
+        "winforms", "b62951ba1586c89e30a199d41286817c86ecf649"
+        "wpf", "d1100839f724d4feb24e80a1998486c9a027685e"
+        "BenchmarkDotNet", "0970e24c04628716d06e3969294a4f770e6f661d"
     |]
+
+let parseRepository (spec: string) =
+    match spec.Split('@', 2) with
+    | [| name; _ |] when String.IsNullOrEmpty name ->
+        Error $"Invalid repository specification '{spec}'."
+    | [| name; "HEAD" |] -> Ok(name, None)
+    | [| _; commit |] when String.IsNullOrEmpty commit ->
+        Error $"Missing commit in repository specification '{spec}'."
+    | [| name; commit |] -> Ok(name, Some commit)
+    | _ ->
+        Ok(
+            spec,
+            pinnedRepositories
+            |> Array.tryFind (fun (name, _) -> name = spec)
+            |> Option.map snd
+        )
 
 let private dotnetFormatStackBytes = 64 * 1024 * 1024
 
@@ -35,16 +52,19 @@ let private dotnetFormatSkips =
             ]
         ]
 
-[<NoComparison>]
+[<NoComparison; NoEquality>]
 type Settings =
     {
-        Repositories: string array
+        Repositories: (string * string option) array
+        Tools: Tool array
         Runs: int
         Warmups: int
         Work: string
         Output: string
         Csff: string option
         CSharpierVersion: string
+        MaxLoad: float
+        MaxWaitMinutes: float
     }
 
 let private dotnetHost () =
@@ -68,12 +88,20 @@ let private describe (file: string) (arguments: string seq) =
 let private read (file: string) (arguments: string list) (directory: string) =
     let start = startInfo file arguments directory
     start.RedirectStandardOutput <- true
+    start.RedirectStandardError <- true
     use proc = Process.Start start
+    let error = proc.StandardError.ReadToEndAsync()
     let text = proc.StandardOutput.ReadToEnd()
     proc.WaitForExit()
+    error.Wait()
 
     if proc.ExitCode <> 0 then
-        failwithf "%s exited with %d." (describe file arguments) proc.ExitCode
+        let stderr = error.Result.Trim()
+
+        if stderr.Length > 0 then
+            failwithf "%s exited with %d: %s" (describe file arguments) proc.ExitCode stderr
+        else
+            failwithf "%s exited with %d." (describe file arguments) proc.ExitCode
 
     text
 
@@ -90,11 +118,93 @@ let private passThrough (file: string) (arguments: string list) (directory: stri
     if proc.ExitCode <> 0 then
         failwithf "%s exited with %d." (describe file arguments) proc.ExitCode
 
+module private Native =
+    [<DllImport("libc", EntryPoint = "getloadavg")>]
+    extern int getloadavg(double[] values, int count)
+
+let private loadAverage () =
+    if OperatingSystem.IsWindows() then
+        None
+    else
+        try
+            let values = Array.zeroCreate<float> 3
+
+            if Native.getloadavg (values, 3) >= 1 then
+                Some values[0]
+            else
+                None
+        with _ ->
+            None
+
+let private waitForQuiet (limit: float) (maxWait: TimeSpan) =
+    let rec loop (watch: Stopwatch) (lowest: float) (reported: TimeSpan) (load: float) =
+        if load <= limit then
+            Some load
+        elif watch.Elapsed > maxWait then
+            failwithf
+                "The 1-minute load average stayed above %.2f for %g minutes (lowest %.2f, now %.2f). Stop other work on this host, or pass --max-wait or --max-load."
+                limit
+                maxWait.TotalMinutes
+                lowest
+                load
+        else
+            let nextReport =
+                if watch.Elapsed >= reported then
+                    printfn
+                        "  %s waiting for the 1-minute load average (%.2f, lowest %.2f) to fall to %.2f"
+                        (DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture))
+                        load
+                        lowest
+                        limit
+
+                    watch.Elapsed + TimeSpan.FromMinutes 10.0
+                else
+                    reported
+
+            Thread.Sleep 5000
+
+            match loadAverage () with
+            | None -> None
+            | Some current -> loop watch (min lowest current) nextReport current
+
+    loadAverage ()
+    |> Option.bind (fun first -> loop (Stopwatch.StartNew()) first TimeSpan.Zero first)
+
+// `/usr/bin/time -l` reports bytes on macOS/BSD; GNU `/usr/bin/time -v` reports kilobytes.
+[<NoComparison; NoEquality>]
+type private PeakMemory =
+    {
+        Flag: string
+        Pattern: Regex
+        Multiplier: int64
+    }
+
+let private peakMemory =
+    if not (File.Exists "/usr/bin/time") then
+        None
+    elif OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD() then
+        Some
+            {
+                Flag = "-l"
+                Pattern = Regex(@"^\s*(\d+)\s+maximum resident set size\s*$")
+                Multiplier = 1L
+            }
+    elif OperatingSystem.IsLinux() then
+        Some
+            {
+                Flag = "-v"
+                Pattern = Regex(@"^\s*Maximum resident set size \(kbytes\):\s*(\d+)\s*$")
+                Multiplier = 1024L
+            }
+    else
+        None
+
 [<NoComparison>]
 type private Outcome =
     {
         ExitCode: int
         Seconds: float
+        PeakBytes: int64 option
         Tail: string list
     }
 
@@ -104,7 +214,10 @@ let private timed
     (environment: (string * string) list)
     (directory: string)
     =
-    let start = startInfo file arguments directory
+    let start =
+        match peakMemory with
+        | Some memory -> startInfo "/usr/bin/time" (memory.Flag :: file :: arguments) directory
+        | None -> startInfo file arguments directory
 
     for name, value in environment do
         start.Environment[name] <- value
@@ -113,18 +226,41 @@ let private timed
     start.RedirectStandardError <- true
     let tail = Queue<string>()
     let gate = obj ()
+    let mutable peak = None
 
-    let receive (line: string) =
+    let receive (fromStderr: bool) (line: string) =
         if not (isNull line) then
             lock gate (fun () ->
-                tail.Enqueue line
+                let matchedPeak =
+                    if fromStderr then
+                        match peakMemory with
+                        | Some memory ->
+                            let matched = memory.Pattern.Match line
 
-                if tail.Count > 200 then
-                    tail.Dequeue() |> ignore)
+                            if matched.Success then
+                                let value =
+                                    Int64.Parse(
+                                        matched.Groups[1].Value,
+                                        CultureInfo.InvariantCulture
+                                    )
+
+                                peak <- Some(value * memory.Multiplier)
+                                true
+                            else
+                                false
+                        | None -> false
+                    else
+                        false
+
+                if not matchedPeak then
+                    tail.Enqueue line
+
+                    if tail.Count > 200 then
+                        tail.Dequeue() |> ignore)
 
     use proc = new Process(StartInfo = start)
-    proc.OutputDataReceived.Add(fun event -> receive event.Data)
-    proc.ErrorDataReceived.Add(fun event -> receive event.Data)
+    proc.OutputDataReceived.Add(fun event -> receive false event.Data)
+    proc.ErrorDataReceived.Add(fun event -> receive true event.Data)
     let watch = Stopwatch.StartNew()
     proc.Start() |> ignore
     proc.BeginOutputReadLine()
@@ -135,6 +271,7 @@ let private timed
     {
         ExitCode = proc.ExitCode
         Seconds = watch.Elapsed.TotalSeconds
+        PeakBytes = lock gate (fun () -> peak)
         Tail = lock gate (fun () -> List.ofSeq tail)
     }
 
@@ -148,7 +285,7 @@ let private median (values: float list) =
         (sorted[middle - 1] + sorted[middle]) / 2.0
 
 let private gigabytes (bytes: int64) =
-    sprintf "%.0f GB" (float bytes / 1073741824.0)
+    sprintf "%.0f GB" (float bytes / bytesPerGiB)
 
 let private machine () =
     let os = RuntimeInformation.OSDescription
@@ -276,25 +413,41 @@ let private buildCsff (root: string) =
 
     executable
 
-let private clone (work: string) (name: string) =
+let private csffCommit (root: string) =
+    match tryRead "git" [ "-C"; root; "rev-parse"; "HEAD" ] with
+    | None -> ""
+    | Some commit ->
+        match tryRead "git" [ "-C"; root; "status"; "--porcelain"; "--"; "src" ] with
+        | Some "" -> commit
+        | _ -> commit + "-dirty"
+
+let private checkout (work: string) (name: string) (commit: string option) =
     let directory = Path.Combine(work, "repos", name)
 
     if not (Directory.Exists(Path.Combine(directory, ".git"))) then
-        Directory.CreateDirectory(Path.Combine(work, "repos")) |> ignore
-        printfn "Cloning dotnet/%s" name
+        Directory.CreateDirectory directory |> ignore
+        read "git" [ "init"; "--quiet" ] directory |> ignore
 
-        passThrough
-            "git"
-            [
-                "clone"
-                "--depth"
-                "1"
-                "--single-branch"
-                "--no-tags"
-                $"https://github.com/dotnet/{name}.git"
-                directory
-            ]
-            work
+        read "git" [ "remote"; "add"; "origin"; $"https://github.com/dotnet/{name}.git" ] directory
+        |> ignore
+
+    let head =
+        try
+            Some((read "git" [ "rev-parse"; "HEAD" ] directory).Trim())
+        with _ ->
+            None
+
+    match commit, head with
+    | Some wanted, Some current when current.Equals(wanted, StringComparison.OrdinalIgnoreCase) ->
+        ()
+    | _ ->
+        let target = commit |> Option.defaultValue "HEAD"
+        printfn "Fetching dotnet/%s at %s" name target
+
+        passThrough "git" [ "fetch"; "--depth"; "1"; "--no-tags"; "origin"; target ] directory
+
+        read "git" [ "checkout"; "--quiet"; "--force"; "--detach"; "FETCH_HEAD" ] directory
+        |> ignore
 
     directory
 
@@ -305,7 +458,7 @@ let private csharpFiles (directory: string) =
 
 let private restore (directory: string) =
     read "git" [ "reset"; "--hard"; "--quiet" ] directory |> ignore
-    read "git" [ "clean"; "-fdq" ] directory |> ignore
+    read "git" [ "clean"; "-fdxq" ] directory |> ignore
 
 let private installCSharpier (root: string) (work: string) (version: string) =
     let directory = Path.Combine(work, "tools", "csharpier-" + version)
@@ -335,21 +488,66 @@ let private installCSharpier (root: string) (work: string) (version: string) =
 
     executable
 
+let private array (values: 'T seq) =
+    let list = JsonArray()
+
+    for value in values do
+        list.Add(JsonValue.Create value)
+
+    list
+
+let private resultsPath (settings: Settings) =
+    Path.Combine(settings.Output, "results.json")
+
+let private ensureObject (parent: JsonObject) (key: string) =
+    match parent[key] with
+    | :? JsonObject as existing -> existing
+    | _ ->
+        let fresh = JsonObject()
+        parent[key] <- fresh
+        fresh
+
+let private startingResults (settings: Settings) =
+    if settings.Tools.Length = tools.Length then
+        JsonObject()
+    else
+        let path = resultsPath settings
+
+        if not (File.Exists path) then
+            failwithf
+                "--tools measures only some tools and adds them to %s, which does not exist."
+                path
+
+        JsonNode.Parse(File.ReadAllText path).AsObject()
+
 let run (settings: Settings) =
     let root = repositoryRoot ()
     let work = Path.GetFullPath settings.Work
     Directory.CreateDirectory work |> ignore
 
+    let measuring key =
+        settings.Tools |> Array.exists (fun tool -> tool.Key = key)
+
     let csff =
         match settings.Csff with
         | Some path when File.Exists path -> path
         | Some path -> failwithf "No csff executable at %s." path
-        | None -> buildCsff root
+        | None when measuring "csff" -> buildCsff root
+        | None -> ""
 
-    let csharpier = installCSharpier root work settings.CSharpierVersion
     let ignoreFile = Path.Combine(work, "csharpier-csharp-only.ignore")
-    File.WriteAllText(ignoreFile, csharpOnlyIgnore)
+
+    let csharpier =
+        if measuring "csharpier" then
+            File.WriteAllText(ignoreFile, csharpOnlyIgnore)
+            installCSharpier root work settings.CSharpierVersion
+        else
+            ""
+
     let dotnet = dotnetHost ()
+
+    if peakMemory.IsNone then
+        eprintfn "No /usr/bin/time with peak memory reporting here; recording wall time only."
 
     let dotnetFormatEnvironment =
         [
@@ -381,84 +579,148 @@ let run (settings: Settings) =
             @ exclude,
             dotnetFormatEnvironment
 
-    let toolVersions = JsonObject()
-    toolVersions["csff"] <- JsonValue.Create(csffVersion root)
-
-    toolVersions["csharpier"] <-
-        JsonValue.Create((read csharpier [ "--version" ] work).Trim() |> versionPrefix)
-
-    toolVersions["dotnet-format"] <-
-        JsonValue.Create((read dotnet [ "format"; "--version" ] work) |> versionPrefix)
-
-    toolVersions["dotnet-sdk"] <- JsonValue.Create((read dotnet [ "--version" ] work).Trim())
-
-    let results = JsonObject()
-
-    results["date"] <-
-        JsonValue.Create(DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
-
+    let results = startingResults settings
+    let today = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+    results["date"] <- JsonValue.Create today
     results["machine"] <- machine ()
-    results["tools"] <- toolVersions
+
+    let toolVersions = ensureObject results "tools"
+    let dates = ensureObject results "dates"
+
+    for tool in settings.Tools do
+        dates[tool.Key] <- JsonValue.Create today
+
+        match tool.Key with
+        | "csff" ->
+            toolVersions["csff"] <- JsonValue.Create(csffVersion root)
+            toolVersions["csffCommit"] <- JsonValue.Create(csffCommit root)
+        | "csharpier" ->
+            toolVersions["csharpier"] <-
+                JsonValue.Create((read csharpier [ "--version" ] work).Trim() |> versionPrefix)
+        | _ ->
+            toolVersions["dotnet-format"] <-
+                JsonValue.Create((read dotnet [ "format"; "--version" ] work) |> versionPrefix)
+
+            toolVersions["dotnet-sdk"] <-
+                JsonValue.Create((read dotnet [ "--version" ] work).Trim())
+
+    let maxWait = TimeSpan.FromMinutes settings.MaxWaitMinutes
+    let loadLimit = settings.MaxLoad * float Environment.ProcessorCount
     let options = JsonObject()
     options["runs"] <- JsonValue.Create settings.Runs
     options["warmups"] <- JsonValue.Create settings.Warmups
     options["dotnetFormatThreadStackBytes"] <- JsonValue.Create dotnetFormatStackBytes
+    options["maxLoadPerCpu"] <- JsonValue.Create settings.MaxLoad
+
+    options["peakMemory"] <-
+        JsonValue.Create(
+            match peakMemory with
+            | Some memory -> "/usr/bin/time " + memory.Flag
+            | None -> "none"
+        )
+
     results["settings"] <- options
-    let repositories = JsonArray()
-    results["repositories"] <- repositories
+
+    let repositories =
+        match results["repositories"] with
+        | :? JsonArray as existing -> existing
+        | _ ->
+            let fresh = JsonArray()
+            results["repositories"] <- fresh
+            fresh
 
     let save () =
         Directory.CreateDirectory settings.Output |> ignore
 
         File.WriteAllText(
-            Path.Combine(settings.Output, "results.json"),
+            resultsPath settings,
             results.ToJsonString(JsonSerializerOptions(WriteIndented = true, NewLine = "\n"))
             + "\n"
         )
 
-    for name in settings.Repositories do
-        let directory = clone work name
+    for name, pinned in settings.Repositories do
+        let directory = checkout work name pinned
+        restore directory
         let files = csharpFiles directory
         let commit = (read "git" [ "rev-parse"; "HEAD" ] directory).Trim()
         printfn "dotnet/%s at %s: %d tracked .cs files" name commit[..9] files
+
+        let entry =
+            match repositories |> Seq.tryFind (fun node -> text node "name" = "dotnet/" + name) with
+            | Some(:? JsonObject as existing) ->
+                if text existing "commit" <> commit then
+                    failwithf
+                        "dotnet/%s is at %s in results.json, not %s; measure every tool again."
+                        name
+                        (text existing "commit")
+                        commit
+
+                existing
+            | _ ->
+                if settings.Tools.Length <> tools.Length then
+                    failwithf "dotnet/%s is not in results.json yet; measure every tool." name
+
+                let fresh = JsonObject()
+                fresh["name"] <- JsonValue.Create("dotnet/" + name)
+                fresh["commit"] <- JsonValue.Create commit
+                fresh["files"] <- JsonValue.Create files
+                fresh["tools"] <- JsonObject()
+                repositories.Add fresh
+                fresh
+
         let seconds = Dictionary<string, ResizeArray<float>>()
+        let peaks = Dictionary<string, ResizeArray<int64>>()
+        let loads = Dictionary<string, ResizeArray<float>>()
         let exits = Dictionary<string, ResizeArray<int>>()
         let reported = Dictionary<string, string>()
         let failures = Dictionary<string, string>()
 
-        for tool in tools do
+        for tool in settings.Tools do
             seconds[tool.Key] <- ResizeArray()
+            peaks[tool.Key] <- ResizeArray()
+            loads[tool.Key] <- ResizeArray()
             exits[tool.Key] <- ResizeArray()
 
         let rounds = settings.Warmups + settings.Runs
+        let order = settings.Tools
 
         for round in 0 .. rounds - 1 do
-            for offset in 0 .. tools.Length - 1 do
-                let tool = tools[(round + offset) % tools.Length]
+            for offset in 0 .. order.Length - 1 do
+                let tool = order[(round + offset) % order.Length]
 
                 if not (failures.ContainsKey tool.Key) then
                     restore directory
+                    let measured = round >= settings.Warmups
+
+                    let load = if measured then waitForQuiet loadLimit maxWait else None
+
                     let file, arguments, environment = command tool name directory
                     let outcome = timed file arguments environment work
 
                     let label =
-                        if round < settings.Warmups then
-                            "warm-up"
-                        else
+                        if measured then
                             $"run {round - settings.Warmups + 1}/{settings.Runs}"
+                        else
+                            "warm-up"
+
+                    let memory =
+                        match outcome.PeakBytes with
+                        | Some bytes -> formatBytes (float bytes)
+                        | None -> "-"
 
                     printfn
-                        "  %-26s %-10s %8.2f s  exit %d"
+                        "  %-26s %-10s %8.2f s %9s  exit %d"
                         tool.Label
                         label
                         outcome.Seconds
+                        memory
                         outcome.ExitCode
 
                     if not (List.contains outcome.ExitCode tool.Accepted) then
                         failures[tool.Key] <- $"exit {outcome.ExitCode}"
                         eprintfn "  %s failed on dotnet/%s:" tool.Label name
 
-                        for line in outcome.Tail |> List.rev |> List.truncate 20 |> List.rev do
+                        for line in outcome.Tail |> List.rev |> List.truncate 50 |> List.rev do
                             eprintfn "    %s" line
                     else
                         outcome.Tail
@@ -467,36 +729,41 @@ let run (settings: Settings) =
                             if matched.Success then Some matched.Value else None)
                         |> Option.iter (fun summary -> reported[tool.Key] <- summary)
 
-                        if round >= settings.Warmups then
+                        if measured then
                             seconds[tool.Key].Add outcome.Seconds
                             exits[tool.Key].Add outcome.ExitCode
 
-        restore directory
-        let entry = JsonObject()
-        entry["name"] <- JsonValue.Create("dotnet/" + name)
-        entry["commit"] <- JsonValue.Create commit
-        entry["files"] <- JsonValue.Create files
-        let measured = JsonObject()
+                            outcome.PeakBytes
+                            |> Option.iter (fun bytes -> peaks[tool.Key].Add bytes)
 
-        for tool in tools do
+                            load |> Option.iter (fun value -> loads[tool.Key].Add value)
+
+        restore directory
+        let measured = entry["tools"].AsObject()
+
+        for tool in settings.Tools do
             let node = JsonObject()
 
             match failures.TryGetValue tool.Key with
             | true, failure -> node["failure"] <- JsonValue.Create failure
-            | _ -> node["median"] <- JsonValue.Create(median (List.ofSeq seconds[tool.Key]))
+            | _ ->
+                node["median"] <- JsonValue.Create(median (List.ofSeq seconds[tool.Key]))
 
-            let runs = JsonArray()
+                if peaks[tool.Key].Count > 0 then
+                    let bytes = peaks[tool.Key] |> Seq.map float |> List.ofSeq |> median
+                    node["peakBytes"] <- JsonValue.Create(int64 (Math.Round bytes))
 
-            for value in seconds[tool.Key] do
-                runs.Add(JsonValue.Create(Math.Round(value, 4)))
+            node["seconds"] <-
+                array (seconds[tool.Key] |> Seq.map (fun value -> Math.Round(value, 4)))
 
-            node["seconds"] <- runs
-            let codes = JsonArray()
+            if peaks[tool.Key].Count > 0 then
+                node["peakBytesRuns"] <- array peaks[tool.Key]
 
-            for code in exits[tool.Key] do
-                codes.Add(JsonValue.Create code)
+            if loads[tool.Key].Count > 0 then
+                node["loadAverages"] <-
+                    array (loads[tool.Key] |> Seq.map (fun value -> Math.Round(value, 2)))
 
-            node["exitCodes"] <- codes
+            node["exitCodes"] <- array exits[tool.Key]
 
             match reported.TryGetValue tool.Key with
             | true, summary -> node["summary"] <- JsonValue.Create summary
@@ -504,18 +771,10 @@ let run (settings: Settings) =
 
             match skipped tool name with
             | [] -> ()
-            | files ->
-                let list = JsonArray()
-
-                for path in files do
-                    list.Add(JsonValue.Create path)
-
-                node["skipped"] <- list
+            | files -> node["skipped"] <- array files
 
             measured[tool.Key] <- node
 
-        entry["tools"] <- measured
-        repositories.Add entry
         save ()
 
     results

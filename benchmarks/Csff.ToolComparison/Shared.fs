@@ -1,6 +1,7 @@
 module Csff.ToolComparison.Shared
 
 open System
+open System.Globalization
 open System.IO
 open System.Reflection
 open System.Text.Json.Nodes
@@ -52,13 +53,34 @@ let text (node: JsonNode) (name: string) =
     | value -> value.GetValue<string>()
 
 let toolResult (repository: JsonNode) (key: string) : JsonNode =
-    let measured = repository["tools"]
-    measured[key]
+    match repository["tools"] with
+    | null -> null
+    | measured -> measured[key]
 
-let medianSeconds (repository: JsonNode) (tool: Tool) =
-    match (toolResult repository tool.Key)["median"] with
+let bytesPerMiB = 1048576.0
+let bytesPerGiB = 1073741824.0
+
+let private numeric (node: JsonNode) =
+    let value = node.AsValue()
+
+    match value.TryGetValue<float>() with
+    | true, number -> number
+    | _ ->
+        match value.TryGetValue<int64>() with
+        | true, number -> float number
+        | _ -> float (value.GetValue<int>())
+
+let private measurement (name: string) (repository: JsonNode) (tool: Tool) =
+    match toolResult repository tool.Key with
     | null -> None
-    | value -> Some(value.GetValue<float>())
+    | result ->
+        match result[name] with
+        | null -> None
+        | value -> Some(numeric value)
+
+let medianSeconds (repository: JsonNode) (tool: Tool) = measurement "median" repository tool
+
+let peakBytes (repository: JsonNode) (tool: Tool) = measurement "peakBytes" repository tool
 
 let repositoriesBySize (results: JsonNode) =
     results["repositories"].AsArray()
@@ -70,6 +92,24 @@ let formatSeconds (value: float) =
     if value < 1.0 then sprintf "%.2f s" value
     elif value < 10.0 then sprintf "%.1f s" value
     else sprintf "%.0f s" value
+
+let missing (repository: JsonNode) (tool: Tool) =
+    match toolResult repository tool.Key with
+    | null -> "not measured"
+    | result ->
+        match result["failure"] with
+        | null -> "not measured"
+        | failure -> $"did not finish ({failure.GetValue<string>()})"
+
+let formatBytes (bytes: float) =
+    let megabytes = bytes / bytesPerMiB
+
+    if megabytes >= 1000.0 then
+        sprintf "%.1f GB" (bytes / bytesPerGiB)
+    elif megabytes >= 10.0 then
+        sprintf "%.0f MB" megabytes
+    else
+        sprintf "%.1f MB" megabytes
 
 let escape (text: string) =
     text.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;")

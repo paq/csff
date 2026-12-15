@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="764" viewBox="0 0 840 764" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
+<title id="title">Peak memory to format C# in dotnet/* repositories: csff, CSharpier and dotnet format whitespace</title>
+<desc id="desc">Median peak resident set size while formatting every .cs file, lower is better. dotnet/runtime: csff 3.8 GB, CSharpier 4.8 GB, dotnet format whitespace 7.6 GB; dotnet/roslyn: csff 1.8 GB, CSharpier 4.2 GB, dotnet format whitespace 3.8 GB; dotnet/aspnetcore: csff 371 MB, CSharpier 1.0 GB, dotnet format whitespace 1.6 GB; dotnet/maui: csff 312 MB, CSharpier 1.0 GB, dotnet format whitespace 1.2 GB; dotnet/efcore: csff 435 MB, CSharpier 1.3 GB, dotnet format whitespace 3.2 GB; dotnet/wpf: csff 791 MB, CSharpier 1.3 GB, dotnet format whitespace 3.2 GB; dotnet/winforms: csff 573 MB, CSharpier 1.1 GB, dotnet format whitespace 2.0 GB; dotnet/BenchmarkDotNet: csff 98 MB, CSharpier 883 MB, dotnet format whitespace 304 MB. Machine: Mac mini, Apple M6, 12 cores (2 Super, 4 Performance, and 6 Efficiency), 32 GB RAM, macOS 27.0.1.</desc>
+<text x="24" y="30" font-size="16" font-weight="600" fill="#1f2328">Peak memory to format C# in dotnet/* repositories</text>
+<text x="24" y="51" font-size="12" fill="#52514e">Median peak resident set size (RSS) while formatting every .cs file in place. Lower is better.</text>
+<rect x="24.0" y="68" width="10" height="10" rx="2" fill="#2a78d6"/>
+<text x="40.0" y="77" font-size="12" fill="#52514e">csff</text>
+<rect x="90.0" y="68" width="10" height="10" rx="2" fill="#eb6834"/>
+<text x="106.0" y="77" font-size="12" fill="#52514e">CSharpier</text>
+<rect x="191.0" y="68" width="10" height="10" rx="2" fill="#1baf7a"/>
+<text x="207.0" y="77" font-size="12" fill="#52514e">dotnet format whitespace</text>
+<line x1="224.0" y1="104.0" x2="224.0" y2="616.0" stroke="#c3c2b7" stroke-width="1"/>
+<text x="224.0" y="634.0" font-size="11" fill="#6e6d68" text-anchor="middle">0 GB</text>
+<line x1="344.0" y1="104.0" x2="344.0" y2="616.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="344.0" y="634.0" font-size="11" fill="#6e6d68" text-anchor="middle">2 GB</text>
+<line x1="464.0" y1="104.0" x2="464.0" y2="616.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="464.0" y="634.0" font-size="11" fill="#6e6d68" text-anchor="middle">4 GB</text>
+<line x1="584.0" y1="104.0" x2="584.0" y2="616.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="584.0" y="634.0" font-size="11" fill="#6e6d68" text-anchor="middle">6 GB</text>
+<line x1="704.0" y1="104.0" x2="704.0" y2="616.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="704.0" y="634.0" font-size="11" fill="#6e6d68" text-anchor="middle">8 GB</text>
+<text x="464.0" y="654.0" font-size="11" fill="#6e6d68" text-anchor="middle">Peak resident set size (GB)</text>
+<text x="210.0" y="134.0" font-size="13" fill="#1f2328" text-anchor="end">dotnet/runtime</text>
+<text x="210.0" y="150.0" font-size="11" fill="#6e6d68" text-anchor="end">33,315 .cs files</text>
+<path d="M224.0 115.0H446.8A4.0 4.0 0 0 1 450.8 119.0V123.0A4.0 4.0 0 0 1 446.8 127.0H224.0Z" fill="#2a78d6"/>
+<text x="456.8" y="125.0" font-size="11" fill="#52514e">3.8 GB</text>
+<path d="M224.0 130.0H505.6A4.0 4.0 0 0 1 509.6 134.0V138.0A4.0 4.0 0 0 1 505.6 142.0H224.0Z" fill="#eb6834"/>
+<text x="515.6" y="140.0" font-size="11" fill="#52514e">4.8 GB · 1.3× more</text>
+<path d="M224.0 145.0H676.9A4.0 4.0 0 0 1 680.9 149.0V153.0A4.0 4.0 0 0 1 676.9 157.0H224.0Z" fill="#1baf7a"/>
+<text x="686.9" y="155.0" font-size="11" fill="#52514e">7.6 GB · 2.0× more</text>
+<text x="210.0" y="198.0" font-size="13" fill="#1f2328" text-anchor="end">dotnet/roslyn</text>
+<text x="210.0" y="214.0" font-size="11" fill="#6e6d68" text-anchor="end">18,322 .cs files</text>
+<path d="M224.0 179.0H326.4A4.0 4.0 0 0 1 330.4 183.0V187.0A4.0 4.0 0 0 1 326.4 191.0H224.0Z" fill="#2a78d6"/>
+<text x="336.4" y="189.0" font-size="11" fill="#52514e">1.8 GB</text>
+<path d="M224.0 194.0H473.2A4.0 4.0 0 0 1 477.2 198.0V202.0A4.0 4.0 0 0 1 473.2 206.0H224.0Z" fill="#eb6834"/>
+<text x="483.2" y="204.0" font-size="11" fill="#52514e">4.2 GB · 2.4× more</text>
+<path d="M224.0 209.0H446.9A4.0 4.0 0 0 1 450.9 213.0V217.0A4.0 4.0 0 0 1 446.9 221.0H224.0Z" fill="#1baf7a"/>
+<text x="456.9" y="219.0" font-size="11" fill="#52514e">3.8 GB · 2.1× more</text>
+<text x="210.0" y="262.0" font-size="13" fill="#1f2328" text-anchor="end">dotnet/aspnetcore</text>
+<text x="210.0" y="278.0" font-size="11" fill="#6e6d68" text-anchor="end">10,806 .cs files</text>
+<path d="M224.0 243.0H241.8A4.0 4.0 0 0 1 245.8 247.0V251.0A4.0 4.0 0 0 1 241.8 255.0H224.0Z" fill="#2a78d6"/>
+<text x="251.8" y="253.0" font-size="11" fill="#52514e">371 MB</text>
+<path d="M224.0 258.0H280.1A4.0 4.0 0 0 1 284.1 262.0V266.0A4.0 4.0 0 0 1 280.1 270.0H224.0Z" fill="#eb6834"/>
+<text x="290.1" y="268.0" font-size="11" fill="#52514e">1.0 GB · 2.8× more</text>
+<path d="M224.0 273.0H315.2A4.0 4.0 0 0 1 319.2 277.0V281.0A4.0 4.0 0 0 1 315.2 285.0H224.0Z" fill="#1baf7a"/>
+<text x="325.2" y="283.0" font-size="11" fill="#52514e">1.6 GB · 4.4× more</text>
+<text x="210.0" y="326.0" font-size="13" fill="#1f2328" text-anchor="end">dotnet/maui</text>
+<text x="210.0" y="342.0" font-size="11" fill="#6e6d68" text-anchor="end">10,169 .cs files</text>
+<path d="M224.0 307.0H238.3A4.0 4.0 0 0 1 242.3 311.0V315.0A4.0 4.0 0 0 1 238.3 319.0H224.0Z" fill="#2a78d6"/>
+<text x="248.3" y="317.0" font-size="11" fill="#52514e">312 MB</text>
+<path d="M224.0 322.0H280.4A4.0 4.0 0 0 1 284.4 326.0V330.0A4.0 4.0 0 0 1 280.4 334.0H224.0Z" fill="#eb6834"/>
+<text x="290.4" y="332.0" font-size="11" fill="#52514e">1.0 GB · 3.3× more</text>
+<path d="M224.0 337.0H289.5A4.0 4.0 0 0 1 293.5 341.0V345.0A4.0 4.0 0 0 1 289.5 349.0H224.0Z" fill="#1baf7a"/>
+<text x="299.5" y="347.0" font-size="11" fill="#52514e">1.2 GB · 3.8× more</text>
+<text x="210.0" y="390.0" font-size="13" fill="#1f2328" text-anchor="end">dotnet/efcore</text>
+<text x="210.0" y="406.0" font-size="11" fill="#6e6d68" text-anchor="end">5,874 .cs files</text>
+<path d="M224.0 371.0H245.5A4.0 4.0 0 0 1 249.5 375.0V379.0A4.0 4.0 0 0 1 245.5 383.0H224.0Z" fill="#2a78d6"/>
+<text x="255.5" y="381.0" font-size="11" fill="#52514e">435 MB</text>
+<path d="M224.0 386.0H295.2A4.0 4.0 0 0 1 299.2 390.0V394.0A4.0 4.0 0 0 1 295.2 398.0H224.0Z" fill="#eb6834"/>
+<text x="305.2" y="396.0" font-size="11" fill="#52514e">1.3 GB · 2.9× more</text>
+<path d="M224.0 401.0H410.7A4.0 4.0 0 0 1 414.7 405.0V409.0A4.0 4.0 0 0 1 410.7 413.0H224.0Z" fill="#1baf7a"/>
+<text x="420.7" y="411.0" font-size="11" fill="#52514e">3.2 GB · 7.5× more</text>
+<text x="210.0" y="454.0" font-size="13" fill="#1f2328" text-anchor="end">dotnet/wpf</text>
+<text x="210.0" y="470.0" font-size="11" fill="#6e6d68" text-anchor="end">4,541 .cs files</text>
+<path d="M224.0 435.0H266.3A4.0 4.0 0 0 1 270.3 439.0V443.0A4.0 4.0 0 0 1 266.3 447.0H224.0Z" fill="#2a78d6"/>
+<text x="276.3" y="445.0" font-size="11" fill="#52514e">791 MB</text>
+<path d="M224.0 450.0H298.5A4.0 4.0 0 0 1 302.5 454.0V458.0A4.0 4.0 0 0 1 298.5 462.0H224.0Z" fill="#eb6834"/>
+<text x="308.5" y="460.0" font-size="11" fill="#52514e">1.3 GB · 1.7× more</text>
+<path d="M224.0 465.0H410.1A4.0 4.0 0 0 1 414.1 469.0V473.0A4.0 4.0 0 0 1 410.1 477.0H224.0Z" fill="#1baf7a"/>
+<text x="420.1" y="475.0" font-size="11" fill="#52514e">3.2 GB · 4.1× more</text>
+<text x="210.0" y="518.0" font-size="13" fill="#1f2328" text-anchor="end">dotnet/winforms</text>
+<text x="210.0" y="534.0" font-size="11" fill="#6e6d68" text-anchor="end">4,430 .cs files</text>
+<path d="M224.0 499.0H253.6A4.0 4.0 0 0 1 257.6 503.0V507.0A4.0 4.0 0 0 1 253.6 511.0H224.0Z" fill="#2a78d6"/>
+<text x="263.6" y="509.0" font-size="11" fill="#52514e">573 MB</text>
+<path d="M224.0 514.0H284.3A4.0 4.0 0 0 1 288.3 518.0V522.0A4.0 4.0 0 0 1 284.3 526.0H224.0Z" fill="#eb6834"/>
+<text x="294.3" y="524.0" font-size="11" fill="#52514e">1.1 GB · 1.9× more</text>
+<path d="M224.0 529.0H339.6A4.0 4.0 0 0 1 343.6 533.0V537.0A4.0 4.0 0 0 1 339.6 541.0H224.0Z" fill="#1baf7a"/>
+<text x="349.6" y="539.0" font-size="11" fill="#52514e">2.0 GB · 3.6× more</text>
+<text x="210.0" y="582.0" font-size="13" fill="#1f2328" text-anchor="end">dotnet/BenchmarkDotNet</text>
+<text x="210.0" y="598.0" font-size="11" fill="#6e6d68" text-anchor="end">1,184 .cs files</text>
+<path d="M224.0 563.0H226.9A2.9 2.9 0 0 1 229.7 565.9V572.1A2.9 2.9 0 0 1 226.9 575.0H224.0Z" fill="#2a78d6"/>
+<text x="235.7" y="573.0" font-size="11" fill="#52514e">98 MB</text>
+<path d="M224.0 578.0H271.7A4.0 4.0 0 0 1 275.7 582.0V586.0A4.0 4.0 0 0 1 271.7 590.0H224.0Z" fill="#eb6834"/>
+<text x="281.7" y="588.0" font-size="11" fill="#52514e">883 MB · 9.0× more</text>
+<path d="M224.0 593.0H237.8A4.0 4.0 0 0 1 241.8 597.0V601.0A4.0 4.0 0 0 1 237.8 605.0H224.0Z" fill="#1baf7a"/>
+<text x="247.8" y="603.0" font-size="11" fill="#52514e">304 MB · 3.1× more</text>
+<line x1="24.0" y1="660.0" x2="816.0" y2="660.0" stroke="#e1e0d9" stroke-width="1"/>
+<text x="24.0" y="676.0" font-size="11" fill="#52514e">Machine: Mac mini, Apple M6, 12 cores (2 Super, 4 Performance, and 6 Efficiency), 32 GB RAM, macOS 27.0.1</text>
+<text x="24.0" y="694.0" font-size="11" fill="#52514e">Tools: csff 0.1.0 (Native AOT), CSharpier 1.4.0, dotnet format 11.0.100, .NET SDK 11.0.100</text>
+<text x="24.0" y="712.0" font-size="11" fill="#52514e">Clean checkout of each pinned commit per run, no cache, *.cs only. Peak RSS, median of 5 runs after 1 warm-up round.</text>
+<text x="24.0" y="730.0" font-size="11" fill="#52514e">So that it finishes, dotnet format runs with a 64 MB thread stack and skips 2 files in dotnet/wpf that crash it.</text>
+</svg>

@@ -1,6 +1,7 @@
 module Csff.ToolComparison.Readme
 
 open System
+open System.Globalization
 open System.IO
 open System.Text
 open System.Text.Json.Nodes
@@ -16,7 +17,7 @@ let private startPattern =
 let private endPattern =
     Regex(@"<!--\s*tool-comparison:end\b.*?-->", RegexOptions.Singleline)
 
-let private description (results: JsonNode) =
+let private description (metric: Chart.Metric) (results: JsonNode) =
     let repositories = repositoriesBySize results
     let machine = results["machine"]
 
@@ -26,7 +27,7 @@ let private description (results: JsonNode) =
         |> fun parts -> String.Join(", ", parts)
 
     let opening =
-        $"Bar chart of the median time to format every .cs file in {repositories.Length} dotnet/* repositories"
+        $"Bar chart of {metric.Description} in {repositories.Length} dotnet/* repositories"
         + (if place = "" then "." else $", measured on {place}.")
 
     match Array.tryHead repositories with
@@ -35,38 +36,85 @@ let private description (results: JsonNode) =
         let parts =
             tools
             |> Array.map (fun tool ->
-                match medianSeconds largest tool with
-                | Some value -> $"{tool.Label} {formatSeconds value}"
-                | None -> $"{tool.Label} did not finish")
+                match metric.Value largest tool with
+                | Some value -> $"{tool.Label} {metric.Format value}"
+                | None -> $"{tool.Label} {missing largest tool}")
 
         $"""{opening} On {text largest "name"}: {String.Join(", ", parts)}."""
 
-let private picture (results: JsonNode) (output: string) (readme: string) (newLine: string) =
+let private picture (metric: Chart.Metric) (results: JsonNode) (relative: string -> string) =
+    let light = relative (Chart.lightFile metric)
+    let dark = relative (Chart.darkFile metric)
+
+    [
+        "<picture>"
+        $"  <source media=\"(prefers-color-scheme: dark)\" srcset=\"{dark}\">"
+        $"  <source media=\"(prefers-color-scheme: light)\" srcset=\"{light}\">"
+        $"  <img alt=\"{escape (description metric results)}\" src=\"{light}\" width=\"{Chart.width}\">"
+        "</picture>"
+    ]
+
+let private cell (metric: Chart.Metric) (repository: JsonNode) (tool: Tool) =
+    match metric.Value repository tool with
+    | Some value -> metric.Format value
+    | None -> "–"
+
+let private table (metric: Chart.Metric) (results: JsonNode) =
+    let header =
+        "| Repository | .cs files | "
+        + String.Join(" | ", tools |> Array.map (fun tool -> tool.Label))
+        + " |"
+
+    let separator =
+        "| -- | --: | " + String.Join(" | ", Array.replicate tools.Length "--:") + " |"
+
+    let rows =
+        repositoriesBySize results
+        |> Array.map (fun repository ->
+            let name = text repository "name"
+            let commit = text repository "commit"
+
+            let files =
+                repository["files"].GetValue<int>().ToString("N0", CultureInfo.InvariantCulture)
+
+            let link = $"[{name}](https://github.com/{name}/tree/{commit})"
+
+            $"| {link} | {files} | "
+            + String.Join(" | ", tools |> Array.map (cell metric repository))
+            + " |")
+        |> List.ofArray
+
+    [ metric.TableHeading + ":"; ""; header; separator ] @ rows
+
+let private joinSections (sections: string list list) =
+    sections
+    |> List.mapi (fun index lines -> if index = 0 then lines else "" :: lines)
+    |> List.concat
+
+let private block (results: JsonNode) (output: string) (readme: string) (newLine: string) =
     let relative (file: string) =
         Path
             .GetRelativePath(Path.GetDirectoryName readme, Path.Combine(output, file))
             .Replace('\\', '/')
         |> escape
 
-    let light = relative Chart.lightFile
-    let dark = relative Chart.darkFile
+    let pictures =
+        Chart.metrics |> List.map (fun metric -> picture metric results relative)
 
-    String.Join(
-        newLine,
-        [
-            "<picture>"
-            $"  <source media=\"(prefers-color-scheme: dark)\" srcset=\"{dark}\">"
-            $"  <source media=\"(prefers-color-scheme: light)\" srcset=\"{light}\">"
-            $"  <img alt=\"{escape (description results)}\" src=\"{light}\" width=\"{Chart.width}\">"
-            "</picture>"
-        ]
-    )
+    let tables = Chart.metrics |> List.map (fun metric -> table metric results)
+
+    let details =
+        [ "<details>"; "<summary>Results table</summary>"; "" ]
+        @ joinSections tables
+        @ [ ""; "</details>" ]
+
+    String.Join(newLine, joinSections (pictures @ [ details ]))
 
 let update (results: JsonNode) (output: string) (readme: string) =
     let path = Path.GetFullPath readme
     let original = File.ReadAllText path
     let newLine = if original.Contains "\r\n" then "\r\n" else "\n"
-    let block = picture results (Path.GetFullPath output) path newLine
+    let block = block results (Path.GetFullPath output) path newLine
     let updated = StringBuilder()
     let mutable position = 0
     let mutable count = 0
