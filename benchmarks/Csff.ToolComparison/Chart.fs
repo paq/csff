@@ -152,8 +152,36 @@ let private render (metric: Metric) (results: JsonNode) (theme: Theme) =
     let divisor, unit = metric.Unit largest
     let maximum = largest / divisor
 
+    let barLabel (repository: JsonNode) (index: int) (measured: float) =
+        match value repository tools[0] with
+        | Some reference when index > 0 && reference > 0.0 && measured > 0.0 ->
+            let comparison =
+                if measured >= reference then
+                    $"{ratio (measured / reference)} {metric.Worse}"
+                else
+                    $"{ratio (reference / measured)} {metric.Better}"
+
+            $"{metric.Format measured} · {comparison}"
+        | _ -> metric.Format measured
+
+    // Widen the axis until every bar's label ends inside the chart, at about 6.5 px a
+    // character of 11 px text.
+    let room = width - margin - plotLeft - 6.0
+
+    let needed =
+        repositories
+        |> Seq.collect (fun repository ->
+            tools
+            |> Seq.indexed
+            |> Seq.choose (fun (index, tool) ->
+                value repository tool
+                |> Option.map (fun measured ->
+                    let labelWidth = float (barLabel repository index measured).Length * 6.5
+                    measured / divisor * plotWidth / Math.Max(1.0, room - labelWidth))))
+        |> Seq.fold max maximum
+
     let step = niceStep maximum
-    let axisMaximum = Math.Max(step, Math.Ceiling(maximum / step) * step)
+    let axisMaximum = Math.Max(step, Math.Ceiling(needed / step) * step)
     let plotBottom = plotTop + float repositories.Length * rowHeight
     let axis value = value / axisMaximum * plotWidth
     let scale value = axis (value / divisor)
@@ -355,7 +383,6 @@ let private render (metric: Metric) (results: JsonNode) (theme: Theme) =
         )
 
         let groupTop = center - (3.0 * barHeight + 2.0 * barGap) / 2.0
-        let baseline = value repository tools[0]
 
         for index, tool in Array.indexed tools do
             let y = groupTop + float index * (barHeight + barGap)
@@ -384,17 +411,7 @@ let private render (metric: Metric) (results: JsonNode) (theme: Theme) =
                         theme.Series[index]
                 )
 
-                let label =
-                    match baseline with
-                    | Some reference when index > 0 && reference > 0.0 && measured > 0.0 ->
-                        let comparison =
-                            if measured >= reference then
-                                $"{ratio (measured / reference)} {metric.Worse}"
-                            else
-                                $"{ratio (reference / measured)} {metric.Better}"
-
-                        $"{metric.Format measured} · {comparison}"
-                    | _ -> metric.Format measured
+                let label = barLabel repository index measured
 
                 add (
                     sprintf
