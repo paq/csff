@@ -1431,6 +1431,23 @@ let tests =
                     (standalone.Token 1).Length
                     "Bounded identifier must not absorb characters past finish."
             }
+            test "identifier and whitespace masks preserve UTF-16 boundaries" {
+                // The low bytes of these characters are underscore, space and tab.
+                // They must not be classified by truncating the UTF-16 code unit.
+                for length in [ 7; 8; 15; 16; 31; 32; 47; 48; 63; 64; 65 ] do
+                    let name = String('a', length)
+                    let indent = String('\t', length)
+                    let tail = String('z', 72)
+
+                    expectLexicalOracle (name + "\u205f" + tail)
+                    expectLexicalOracle (indent + "\u0120" + tail)
+                    expectLexicalOracle (indent + "\u8009" + tail)
+
+                    let bounded = "!" + name + tail
+                    let buffer = TokenBuffer()
+                    Lexer.lexRange bounded 1 (1 + length) buffer
+                    Expect.equal (buffer.Token 0).Length length "Stop at the range end."
+            }
             test "conditional window seeded lexing matches full lexWith on every buffer field" {
                 let cases =
                     [

@@ -1875,7 +1875,10 @@ let tests =
                     "generic closers", "_ = typeof(G<G<int>>);\n"
                     "independent interpolations", "_ = $\"{x}\";\n"
                 ] do
-                test ($"parse-only token movement stays linear / {family}") {
+                // EndParse returns large token arrays to the shared pool. Other
+                // parsers could take a warmed array between prepare and parse.
+                testSequenced
+                <| test ($"parse-only token movement stays linear / {family}") {
                     let measure count =
                         let source =
                             "class G<T> {} class C { void M(int x) {\n"

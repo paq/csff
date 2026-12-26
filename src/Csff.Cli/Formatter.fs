@@ -3210,6 +3210,9 @@ module internal Formatter =
                     struct (o, l, 0)
 
             let singleClaimLimit = if files.Length < 32 then 4500 else max 256 sortedCount
+            // Keep the shared tail in small batches so a single check worker
+            // cannot hold the last few expensive files while others go idle.
+            let batchSize = if check && checkPrefetchReaders = 0 then 4 else 32
             let mutable nextClaim = 0
 
             let claimBatch () =
@@ -3236,7 +3239,7 @@ module internal Formatter =
                                 if current < singleClaimLimit || avail <= workerCount * 4 then
                                     1
                                 else
-                                    min 32 avail
+                                    min batchSize avail
 
                             if
                                 Interlocked.CompareExchange(&nextClaim, current + take, current) =
@@ -3265,22 +3268,34 @@ module internal Formatter =
                 else
                     null
 
-            // Start four groups at progressively smaller files. Only the sorted prefix
-            // is split. Each group gets up to a fifth of the input bytes before it
-            // can help the next, leaving a shared tail to absorb uneven parse costs.
             // Prefetch requires strictly increasing claims to recycle ring slots.
-            let starts = Array.zeroCreate<int> 4
+            let struct (groupCount, bytesPerGroup) =
+                if check && isNull ring && workerCount >= 4 && sortedCount > 0 then
+                    let mutable total = 0L
 
-            if check && isNull ring && workerCount >= 4 && sortedCount > 0 then
-                let mutable total = 0L
+                    for i = 0 to sortedCount - 1 do
+                        total <- total + min (int64 Array.MaxLength) lengths[order[i]]
 
-                for length in lengths do
-                    total <- total + Math.Clamp(length, 0L, int64 Array.MaxLength)
+                    let sortedBytes = total
 
+                    for i = sortedCount to order.Length - 1 do
+                        total <- total + max 0L lengths[order[i]]
+
+                    // When large files dominate, keep multiple workers on each
+                    // range to share uneven parse costs. Otherwise stagger their
+                    // starts more finely so fewer buffers grow to the largest size.
+                    let groups = if sortedBytes > total / 2L then 4 else min 12 workerCount
+                    struct (groups, total / 5L * 4L / int64 groups)
+                else
+                    struct (1, 0L)
+
+            let starts = Array.zeroCreate<int> groupCount
+
+            if groupCount > 1 then
                 let mutable assigned = 0L
 
                 for group = 1 to starts.Length - 1 do
-                    let target = total / 5L * int64 group
+                    let target = bytesPerGroup * int64 group
 
                     while nextClaim < sortedCount && assigned < target do
                         assigned <- assigned + min (int64 Array.MaxLength) lengths[order[nextClaim]]

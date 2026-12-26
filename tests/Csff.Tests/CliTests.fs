@@ -1405,6 +1405,36 @@ let private fileTests =
                     with :? FileNotFoundException as error ->
                         Expect.equal error.FileName missing[0] "Report the first input failure.")
             }
+            test "parallel discovery keeps lengths aligned after a narrow directory tree fans out" {
+                withDirectory (fun root ->
+                    write root "Root.cs" "class Root {}" |> ignore
+                    let parent = "a/b/c/d/e"
+                    write root (parent + "/.gitignore") "skip.cs\n" |> ignore
+
+                    for i in 0..31 do
+                        let directory = $"{parent}/dir{i}"
+                        write root (directory + "/skip.cs") "class Ignored {}" |> ignore
+                        write root (directory + "/C.cs") (String(' ', i) + "class C {}") |> ignore
+
+                    let discoverWithLengths jobs =
+                        let struct (files, lengths) =
+                            Discovery.filesWithLengths [| root |] None None false jobs
+
+                        files |> Array.mapi (fun index file -> file.Path, lengths[index])
+
+                    let expected = discoverWithLengths 1
+
+                    Expect.equal
+                        expected.Length
+                        33
+                        "Include the root file and every accepted child."
+
+                    for jobs in [ 2; 7; 12 ] do
+                        Expect.equal
+                            (discoverWithLengths jobs)
+                            expected
+                            "Preserve paths, sizes and order.")
+            }
             test "parallel discovery reports configuration failures in root order" {
                 withDirectory (fun root ->
                     let first = write root "first/a.cs" "class A{}"
@@ -3122,6 +3152,34 @@ let private fileTests =
                     for jobs in [ 2; 7; 12 ] do
                         let _, actual = run [| root |] true false false jobs
                         Expect.equal actual expected "Every input has its own check result.")
+            }
+            test "parallel checks cover sparse size ranges and the batched tail" {
+                withDirectory (fun root ->
+                    // Fewer large files than ranges. The small files carry most of
+                    // the bytes and include both clean and changed results.
+                    for index in 0..335 do
+                        let source =
+                            if index < 7 then
+                                String(' ', 50000) + $"class C{index}{{}}"
+                            elif index % 2 = 0 then
+                                String(' ', 4096) + $"class C{index}{{}}"
+                            else
+                                $"class C{index} {{ }}\n"
+
+                        write root ($"{index}.cs") source |> ignore
+
+                    let _, expected = run [| root |] true true false 1
+                    allGood expected
+                    Expect.equal expected.Length 336 "Include the whole tree."
+
+                    Expect.exists
+                        expected
+                        (fun result -> not result.Changed)
+                        "Some files are clean."
+
+                    for jobs in [ 12; 17 ] do
+                        let _, actual = run [| root |] true true false jobs
+                        Expect.equal actual expected "Keep each result in input order.")
             }
             test "CLI reports I/O failures while still processing other files" {
                 withDirectory (fun root ->

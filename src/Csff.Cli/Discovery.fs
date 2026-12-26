@@ -1798,7 +1798,7 @@ module internal Discovery =
                     let mutable curDir = ""
                     let mutable curParentState = Unchecked.defaultof<DirectorySettings>
                     let mutable curIsRoot = false
-                    let mutable spins = 0
+                    let mutable spinner = SpinWait()
 
                     try
                         while Volatile.Read(&activeDirs) > 0 && isNull (Volatile.Read(&firstError)) do
@@ -1815,7 +1815,7 @@ module internal Discovery =
 
                             if hasCurrent then
                                 hasCurrent <- false
-                                spins <- 0
+                                spinner.Reset()
 
                                 let struct (hasNext, nextDir, nextState) =
                                     processOneDirectory
@@ -1831,12 +1831,9 @@ module internal Discovery =
                                     curIsRoot <- false
                                     hasCurrent <- true
                             else
-                                spins <- spins + 1
-
-                                if (spins &&& 63) = 0 then
-                                    Thread.Yield() |> ignore
-                                else
-                                    Thread.SpinWait 16
+                                // A worker may still be enumerating the last directory.
+                                // Back off while it finishes or publishes more work.
+                                spinner.SpinOnce()
 
                         if isNull (Volatile.Read(&firstError)) && localFiles.Count > 1 then
                             localFiles.Sort(inputFileWithLengthComparer)
@@ -1846,16 +1843,21 @@ module internal Discovery =
                 if isNull firstError && Volatile.Read(&activeDirs) > 0 then
                     let threads = Array.zeroCreate<Thread>(workerCount - 1)
 
-                    for w = 1 to workerCount - 1 do
-                        let idx = w
+                    let mutable started = 0
+
+                    while started < threads.Length
+                          && Volatile.Read(&activeDirs) > 0
+                          && isNull (Volatile.Read(&firstError)) do
+                        let idx = started + 1
                         let t = Thread(ThreadStart(fun () -> workerBody idx))
                         t.IsBackground <- true
                         t.Start()
-                        threads[w - 1] <- t
+                        threads[started] <- t
+                        started <- started + 1
 
                     workerBody 0
 
-                    for i = 0 to threads.Length - 1 do
+                    for i = 0 to started - 1 do
                         threads[i].Join()
                 elif isNull firstError && perWorker[0].Count > 1 then
                     perWorker[0].Sort(inputFileWithLengthComparer)

@@ -565,6 +565,18 @@ let private fixtures =
                 d.AddText("name", 0, 4)
                 d.AddToken(StaticToken.Semicolon))
         }
+        test "short ASCII tokens emit only their source slices" {
+            let source = "x0123456789abcdefgyABCDEFGHIJKLMNOPQ"
+
+            for length = 1 to 17 do
+                let last = source.Length - length
+                let expected = source.Substring(1, length) + source.Substring(last) + ";\n"
+
+                expect source 100 expected (fun d ->
+                    d.AddCodeToken(1, length, uint32 length)
+                    d.AddCodeToken(last, length, uint32 length)
+                    d.AddToken(StaticToken.Semicolon))
+        }
         test "a trim after a skipped break refunds only what that line spent" {
             let source = "/*p*/aaabbb"
 
