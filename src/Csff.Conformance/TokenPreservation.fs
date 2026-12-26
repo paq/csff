@@ -3137,8 +3137,6 @@ module TokenPreservation =
 
             k < lim
 
-    // Extend an already matched pair through ordinary, comment-free gaps.
-    // Leave permutations, interpolation holes and the final gap to CheckAnchoredSpan.
     let private anchoredMatchLength
         (left: ReadOnlySpan<char>)
         (right: ReadOnlySpan<char>)
@@ -17853,7 +17851,6 @@ module TokenPreservation =
                             let lTriv = lBuf.TriviaSpan()
                             let rTriv = rBuf.TriviaSpan()
 
-                            // Ordinary using permutations need no copy of the formatted file.
                             let struct (inFooterSkip, outFooterSkip, hasAnyCondFooter) =
                                 if
                                     uInEnd < inCount

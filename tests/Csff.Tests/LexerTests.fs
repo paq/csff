@@ -1432,8 +1432,6 @@ let tests =
                     "Bounded identifier must not absorb characters past finish."
             }
             test "identifier and whitespace masks preserve UTF-16 boundaries" {
-                // The low bytes of these characters are underscore, space and tab.
-                // They must not be classified by truncating the UTF-16 code unit.
                 for length in [ 7; 8; 15; 16; 31; 32; 47; 48; 63; 64; 65 ] do
                     let name = String('a', length)
                     let indent = String('\t', length)

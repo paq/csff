@@ -3154,8 +3154,6 @@ let private fileTests =
                         Expect.equal actual expected "Every input has its own check result.")
             }
             test "check workers share a short prefix of expensive files" {
-                // The extra large, cheap files put the sorted prefix just below
-                // or above one fifth of the bytes. Only the first 12 are slow.
                 for extra in [ 0; 66; 68 ] do
                     let sortedCount = 12 + extra
 
@@ -3175,8 +3173,6 @@ let private fileTests =
                         let claims = ResizeArray<int>()
                         let mutable helpers = 0
 
-                        // Let each worker drain cheap files until it gets a slow
-                        // one. Worker zero then finishes any outstanding work.
                         for worker = jobs - 1 downto 0 do
                             let mutable cursor =
                                 Formatter.CheckGroupCursor(worker, jobs, starts.Length)
@@ -3210,8 +3206,6 @@ let private fileTests =
             }
             test "parallel checks cover sparse size ranges and the batched tail" {
                 withDirectory (fun root ->
-                    // Fewer large files than ranges. The small files carry most of
-                    // the bytes and include both clean and changed results.
                     for index in 0..335 do
                         let source =
                             if index < 7 then

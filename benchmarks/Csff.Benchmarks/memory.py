@@ -36,7 +36,6 @@ if os.name == "nt":
 def wait_peak_mib(child):
     if os.name == "nt":
         child.wait()
-        # The process handle stays valid after exit, including for very short runs.
         counters = ProcessMemoryCounters()
         counters.cb = ctypes.sizeof(counters)
         if not memory_info(int(child._handle), ctypes.byref(counters), counters.cb):

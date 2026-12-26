@@ -1412,8 +1412,6 @@ let tests =
                         let owned = HashSet<byte array>(HashIdentity.Reference)
                         use thread64kRents = new ThreadLocal<int>()
                         use workersReady = new Barrier(2)
-                        // Fail on the giant worker's first rent in check mode.
-                        // In write mode, keep testing cleanup of a partial worker.
                         let workerRents = if check then 1 else 3
                         let failingRent = if check then 2 else 5
 

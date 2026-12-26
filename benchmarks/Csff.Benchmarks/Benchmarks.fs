@@ -97,6 +97,5 @@ type Corpus() =
 
     [<Benchmark>]
     member _.Check() =
-        // Every pinned workload contains changes.
         if Csff.Cli.Program.run args <> 1 then
             invalidOp "Unexpected check result."

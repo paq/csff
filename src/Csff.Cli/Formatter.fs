@@ -1073,7 +1073,6 @@ type internal Worker
         try
             input <- rentPoolBuffer buffers (64 * 1024)
 
-            // Checks never encode a replacement file or read it back before writing.
             if defaultArg reserveWriteBuffers true then
                 output <- rentPoolBuffer buffers (64 * 1024)
                 readBack <- rentPoolBuffer buffers (64 * 1024)
@@ -3002,8 +3001,6 @@ module internal Formatter =
             let width = max 1 (groupCount / 4)
             let first = group - group % width
 
-            // Once the initial range is empty, help earlier ranges in the same
-            // quarter. Then advance only forwards, even across empty ranges.
             {
                 group = group
                 nextGroup = if first = group then group + 1 else first
@@ -3287,8 +3284,6 @@ module internal Formatter =
                     struct (o, l, 0)
 
             let singleClaimLimit = if files.Length < 32 then 4500 else max 256 sortedCount
-            // Keep the shared tail in small batches so a single check worker
-            // cannot hold the last few expensive files while others go idle.
             let batchSize = if check && checkPrefetchReaders = 0 then 4 else 32
             let mutable nextClaim = 0
 
