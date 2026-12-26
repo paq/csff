@@ -87,6 +87,14 @@ type internal TokenInput() =
         PoolArray.release &ends
         this.Clear()
 
+    member this.EndParse() =
+        // The completed tree owns its tokens. Let other workers reuse large parse
+        // buffers during printing and verification, preserving the copy counter.
+        if dedicated.Length >= 8192 || ends.Length >= 8192 then
+            let n = copied
+            this.ReleasePooledBuffers()
+            copied <- n
+
     member private _.Materialize(minCapacity: int, gapAt: int) =
         let needed = max minCapacity (count + 128)
 

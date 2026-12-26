@@ -3137,6 +3137,48 @@ module TokenPreservation =
 
             k < lim
 
+    let private anchoredMatchLength
+        (left: ReadOnlySpan<char>)
+        (right: ReadOnlySpan<char>)
+        (input: TokenBuffer)
+        (output: TokenBuffer)
+        (i: int)
+        (j: int)
+        =
+        let a = input.TokenSpan()
+        let b = output.TokenSpan()
+        let at = input.TriviaSpan()
+        let bt = output.TriviaSpan()
+        let mutable n = 1
+        let mutable limit = min (a.Length - i) (b.Length - j) - 1
+        let mutable aStart = a[i].TriviaStart + a[i].LeadingCount
+        let mutable bStart = b[j].TriviaStart + b[j].LeadingCount
+
+        while n < limit do
+            let x = &a[i + n]
+            let y = &b[j + n]
+            let aEnd = x.TriviaStart + x.LeadingCount
+            let bEnd = y.TriviaStart + y.LeadingCount
+
+            if
+                x.Kind <> y.Kind
+                || x.Length <> y.Length
+                || x.Kind = TokenKind.InterpolatedStringToken
+                || isUsingOrGlobalUsingTokenSpan left a (i + n)
+                || not (sameTokenTextSpan left &x right &y)
+                || aStart + a[i + n - 1].TrailingCount <> x.TriviaStart
+                || bStart + b[j + n - 1].TrailingCount <> y.TriviaStart
+                || sliceHasComment input at aStart (aEnd - aStart)
+                || sliceHasComment output bt bStart (bEnd - bStart)
+            then
+                limit <- n
+            else
+                aStart <- aEnd
+                bStart <- bEnd
+                n <- n + 1
+
+        n
+
     let private formatCommentKey (item: Trivia) (text: ReadOnlySpan<char>) =
         quoteKey (String(text.Slice(item.Start, item.Length)).TrimEnd('\r', '\n'))
 
@@ -12543,6 +12585,10 @@ module TokenPreservation =
                                         && sameTokenTextSpan srcSpan &left formatted &right
                                     then
                                         true
+                                    elif left.Kind = TokenKind.IdentifierToken then
+                                        // A reordered name can only match through the
+                                        // permutation check, which works on the span.
+                                        false
                                     else
                                         if isNull cachedFormatted then
                                             let s = String formatted
@@ -17804,22 +17850,19 @@ module TokenPreservation =
                             let uOutEnd = curJ + outTotalTokens
                             let lTriv = lBuf.TriviaSpan()
                             let rTriv = rBuf.TriviaSpan()
-                            let mutable preInSkip = 0
-                            let mutable preOutSkip = 0
-                            let mutable cachedRText: string = null
-                            let mutable runPermsOrFooter = not allInOrder && count >= 2
 
-                            if
-                                not runPermsOrFooter
-                                && uInEnd < inCount
-                                && uOutEnd < outCount
-                                && (hasFooterDirectiveOrIgnoreEnd lSpan lTriv inTokens[uInEnd]
-                                    || hasFooterDirectiveOrIgnoreEnd rSpan rTriv outTokens[uOutEnd])
-                            then
-                                let rText = this.EnsureFmtStr(rSpan, &cachedFmt)
-                                cachedRText <- rText
+                            let struct (inFooterSkip, outFooterSkip, hasAnyCondFooter) =
+                                if
+                                    uInEnd < inCount
+                                    && uOutEnd < outCount
+                                    && (hasFooterDirectiveOrIgnoreEnd lSpan lTriv inTokens[uInEnd]
+                                        || hasFooterDirectiveOrIgnoreEnd
+                                            rSpan
+                                            rTriv
+                                            outTokens[uOutEnd])
+                                then
+                                    let rText = this.EnsureFmtStr(rSpan, &cachedFmt)
 
-                                let struct (inFooterSkip, outFooterSkip, hasAnyCondFooter) =
                                     usingFooterPrefixLengths
                                         lText
                                         lSpan
@@ -17829,12 +17872,13 @@ module TokenPreservation =
                                         rSpan
                                         rTriv
                                         outTokens[uOutEnd]
+                                else
+                                    struct (0, 0, false)
 
-                                preInSkip <- inFooterSkip
-                                preOutSkip <- outFooterSkip
-
-                                runPermsOrFooter <-
-                                    hasAnyCondFooter || inFooterSkip <> outFooterSkip
+                            let runPermsOrFooter =
+                                (not allInOrder && count >= 2)
+                                || hasAnyCondFooter
+                                || inFooterSkip <> outFooterSkip
 
                             if not runPermsOrFooter then
                                 unchangedUsingEndI <- curI + totalTokens
@@ -18024,32 +18068,7 @@ module TokenPreservation =
                                         inClauseStart <- inClauseStart + inLen
                                         slot <- slot + 1
 
-                                    let mutable inIgnSkip = 0
-                                    let mutable outIgnSkip = 0
-
                                     if ok then
-                                        let struct (inFooterSkip, outFooterSkip) =
-                                            if not (isNull cachedRText) then
-                                                struct (preInSkip, preOutSkip)
-                                            else
-                                                let rText = this.EnsureFmtStr(rSpan, &cachedFmt)
-
-                                                let struct (inSkip, outSkip, _) =
-                                                    usingFooterPrefixLengths
-                                                        lText
-                                                        lSpan
-                                                        lTriv
-                                                        inTokens[uInEnd]
-                                                        rText
-                                                        rSpan
-                                                        rTriv
-                                                        outTokens[uOutEnd]
-
-                                                struct (inSkip, outSkip)
-
-                                        inIgnSkip <- inFooterSkip
-                                        outIgnSkip <- outFooterSkip
-
                                         ok <-
                                             this.CheckUsingRunComments(
                                                 allowDirectiveSpanning,
@@ -18070,8 +18089,8 @@ module TokenPreservation =
                                             ok,
                                             curI + totalTokens,
                                             curJ + outTotalTokens,
-                                            inIgnSkip,
-                                            outIgnSkip)
+                                            inFooterSkip,
+                                            outFooterSkip)
 
         member private this.CheckAnchoredSpan
             (
@@ -18316,12 +18335,15 @@ module TokenPreservation =
                                 failedComment <- true
                                 failedHole <- true
                             else
-                                inPendS <- curIn.TriviaStart + curIn.LeadingCount
-                                inPendC <- curIn.TrailingCount
-                                outPendS <- curOut.TriviaStart + curOut.LeadingCount
-                                outPendC <- curOut.TrailingCount
-                                i <- i + 1
-                                j <- j + 1
+                                let matched = anchoredMatchLength lSpan rSpan lBuf rBuf i j
+                                i <- i + matched
+                                j <- j + matched
+                                let lastIn = &inTokens[i - 1]
+                                let lastOut = &outTokens[j - 1]
+                                inPendS <- lastIn.TriviaStart + lastIn.LeadingCount
+                                inPendC <- lastIn.TrailingCount
+                                outPendS <- lastOut.TriviaStart + lastOut.LeadingCount
+                                outPendC <- lastOut.TrailingCount
                         elif isGreaterRun curIn.Kind && isGreaterRun curOut.Kind then
                             let mutable inGt = greaterWidth curIn.Kind
                             let mutable outGt = greaterWidth curOut.Kind

@@ -12529,7 +12529,7 @@ type internal SyntaxNodePrinter
         treeTrivia <- tree.TriviaStorage
         d.SourceForAscii <- source
         d.SourceIsAscii <- sourceIsAscii
-        d.EnsureCapacity(tree.TokenCount * 2 + tree.NodeCount + (tree.NodeCount >>> 1) + 64)
+        d.EnsureCapacity(tree.TokenCount * 2 + tree.NodeCount + 64)
 
         if seen.Length < tree.TriviaCount then
             growCleared &seen tree.TriviaCount (max 16 tree.TriviaCount)

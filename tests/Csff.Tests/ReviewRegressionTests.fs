@@ -1084,6 +1084,107 @@ let tests =
                 (worker :> IDisposable).Dispose()
                 Expect.equal owned.Count 0 "Lifetime cleanup after retirement is harmless."
             }
+            test "check workers rent only input buffers, even after retirement" {
+                withDirectory (fun root ->
+                    let large = "class Large{}" + String(' ', 530_000)
+                    let small = "class Small{int a;}"
+
+                    let files =
+                        Array.init 3 (fun i ->
+                            let path = Path.Combine(root, $"{i}.cs")
+
+                            if i < 2 then
+                                File.WriteAllText(path, large)
+                            else
+                                File.WriteAllText(path, small, Encoding.Unicode)
+
+                            {
+                                Path = path
+                                Settings = Settings.Default
+                                Root = 0
+                            })
+
+                    let lengths = files |> Array.map (fun file -> FileInfo(file.Path).Length)
+
+                    for jobs, failGrowth in [ 1, false; 1, true; 2, false; 2, true ] do
+                        let owned = HashSet<byte array>(HashIdentity.Reference)
+                        let mutable initialRents = 0
+                        let mutable failed = false
+
+                        let pool =
+                            { new ArrayPool<byte>() with
+                                override _.Rent length =
+                                    lock owned (fun () ->
+                                        if length = 64 * 1024 then
+                                            initialRents <- initialRents + 1
+                                        elif length > 64 * 1024 && failGrowth && not failed then
+                                            failed <- true
+                                            raise (OutOfMemoryException "input growth failed")
+
+                                        let buffer = Array.zeroCreate<byte> length
+                                        owned.Add buffer |> ignore
+                                        buffer)
+
+                                override _.Return(buffer, _) =
+                                    lock owned (fun () ->
+                                        Expect.isTrue
+                                            (owned.Remove buffer)
+                                            "Only return owned buffers.")
+                            }
+
+                        let results =
+                            Formatter.runWithLengthsAndOptions
+                                [| root |]
+                                files
+                                lengths
+                                true
+                                true
+                                false
+                                jobs
+                                None
+                                pool
+                                (ValueSome 1)
+                                CancellationToken.None
+
+                        let mutable errors = 0
+
+                        for result in results do
+                            if isNull result.Error then
+                                Expect.isNull result.Unverified "The edit is proven."
+                                Expect.isTrue result.Changed "Checks still detect changes."
+                            else
+                                errors <- errors + 1
+
+                                Expect.stringContains
+                                    result.Error
+                                    "input growth failed"
+                                    "Expected failure."
+
+                        Expect.equal
+                            errors
+                            (if failGrowth then 1 else 0)
+                            "The other files are checked."
+
+                        Expect.isNull results[2].Error "The small UTF-16 file is checked."
+                        Expect.equal owned.Count 0 "All input buffers are returned."
+
+                        // One worker is replaced after each large input. Two workers
+                        // share one giant worker, replaced only after a failed rent.
+                        let expected = if jobs = 2 && failGrowth then 4 else 3
+
+                        Expect.equal
+                            initialRents
+                            expected
+                            "Each worker rents only its input buffer."
+
+                    for i = 0 to files.Length - 1 do
+                        let original = if i < 2 then large else small
+
+                        Expect.equal
+                            (File.ReadAllText files[i].Path)
+                            original
+                            "Check never writes.")
+            }
             test "failed buffer growth retains ownership for reuse and disposal" {
                 for failDuringInput in [ true; false ] do
                     withDirectory (fun root ->
@@ -1311,6 +1412,8 @@ let tests =
                         let owned = HashSet<byte array>(HashIdentity.Reference)
                         use thread64kRents = new ThreadLocal<int>()
                         use workersReady = new Barrier(2)
+                        let workerRents = if check then 1 else 3
+                        let failingRent = if check then 2 else 5
 
                         let pool =
                             { new ArrayPool<byte>() with
@@ -1319,10 +1422,10 @@ let tests =
                                         let count = thread64kRents.Value + 1
                                         thread64kRents.Value <- count
 
-                                        if count = 3 then
+                                        if count = workerRents then
                                             workersReady.SignalAndWait(TimeSpan.FromSeconds 5.0)
                                             |> ignore
-                                        elif count = 5 then
+                                        elif count = failingRent then
                                             Thread.Sleep 25
 
                                             raise (

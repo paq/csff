@@ -3494,6 +3494,83 @@ let private preservation =
                             (name + ": the comment comparison must be what names it.")
             }
 
+            test "matching token runs stop at comments, permutations and interpolation holes" {
+                let checker = TokenPreservation.Checker()
+
+                let source =
+                    "namespace N { using Z; using A; class C { static public string M() { "
+                    + "var x = new[] { 1, 2, 3, }; return /* here */ $\"{x[0] /* hole */}\"; "
+                    + "} } } // end\n"
+
+                let reformatted =
+                    "namespace N {\nusing A;\nusing Z;\nclass C { public static string M() {\n"
+                    + "var x = new[] { 1, 2, 3 }; return /* here */ $\"{x[0] /* hole */}\";\n"
+                    + "} } } // end\n"
+
+                let preserved text =
+                    let struct (ok, _) = checker.CommentsPreserved(source, text, false)
+                    ok
+
+                Expect.isTrue (preserved reformatted) "Legal reordering and trailing comma removal."
+
+                for changed in
+                    [
+                        reformatted.Replace("return /* here */", "/* here */ return")
+                        reformatted.Replace("/* here */", "/* edited */")
+                        reformatted.Replace("/* hole */", "/* edit */")
+                        reformatted.Replace("// end", "")
+                        reformatted.Replace("2,", "2, /* added */")
+                    ] do
+                    Expect.isFalse
+                        (preserved changed)
+                        $"The comment change must be caught in {changed}"
+            }
+
+            test "a sorted using run without a footer stays on the formatted span" {
+                let options = PrinterOptions.Default
+                let struct (printed, witness) = printWithWitness options commentedUsings
+                Expect.isTrue witness.SortedUsings "This case must reorder the usings."
+
+                let tree = SyntaxTree()
+                Parser.parse commentedUsings tree
+                let checker = TokenPreservation.Checker()
+
+                let check (text: string) =
+                    let span = text.AsSpan()
+                    let mutable cached: string = null
+
+                    checker.LexicallyPreservedDirectSpan(commentedUsings, span, tree, true, witness)
+                    |> ignore
+
+                    let struct (comments, _) =
+                        checker.CommentsPreservedDirectSpan(
+                            commentedUsings,
+                            span,
+                            &cached,
+                            true,
+                            tree
+                        )
+
+                    let equivalent =
+                        comments
+                        && checker.SeparatorsOnlyPreservedDirectSpan(
+                            commentedUsings,
+                            span,
+                            &cached,
+                            witness,
+                            options
+                        )
+
+                    struct (equivalent, cached)
+
+                let struct (valid, cached) = check printed
+                Expect.isTrue valid "Verify the real permutation and its comments."
+                Expect.isNull cached "Neither check needs a copy of the whole file."
+
+                let struct (renamed, _) = check (printed.Replace("Alpha", "Other"))
+                Expect.isFalse renamed "The sort witness does not authorize a rename."
+            }
+
             test "the comment comparison accepts the comments a sorted using run moves" {
                 let verifier = SyntaxPreservation.Checker()
                 let printed = format PrinterOptions.Default commentedUsings

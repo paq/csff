@@ -7,6 +7,7 @@ open System.Text
 open System.Runtime.InteropServices
 open System.Runtime.Intrinsics
 open System.Runtime.Intrinsics.Arm
+open System.Runtime.Intrinsics.X86
 open Csff.Lexer
 
 module VerificationLimit =
@@ -2189,6 +2190,16 @@ type Printer() =
 
                             if len = 1 then
                                 outBase <- byte inBase
+                            elif
+                                Sse2.IsSupported
+                                && len <= 16
+                                && e.A <= srcLen - 16
+                                && start <= outArr.Length - 16
+                            then
+                                let src = &Unsafe.As<char, int16>(&inBase)
+                                let lo = Vector128.LoadUnsafe(&src)
+                                let hi = Vector128.LoadUnsafe(&src, 8un)
+                                Sse2.PackUnsignedSaturate(lo, hi).StoreUnsafe(&outBase)
                             elif len = 2 then
                                 outBase <- byte inBase
                                 Unsafe.Add(&outBase, 1) <- byte (Unsafe.Add(&inBase, 1))

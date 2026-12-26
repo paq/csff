@@ -35,3 +35,8 @@ jobs:
 
       - name: Run tests
         run: dotnet run --project tests/Csff.Tests -c Release
+
+      - name: Test the SSE2 lexer path on x64
+        env:
+          DOTNET_EnableAVX: "0"
+        run: dotnet run --project tests/Csff.Tests -c Release --no-build -- --filter-test-list lexer

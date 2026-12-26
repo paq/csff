@@ -8,6 +8,7 @@ open System.Runtime.CompilerServices
 open System.Runtime.InteropServices
 open System.Runtime.Intrinsics
 open System.Runtime.Intrinsics.Arm
+open System.Runtime.Intrinsics.X86
 open System.Text
 
 [<assembly: InternalsVisibleTo("Csff.Printer")>]
@@ -297,12 +298,24 @@ module Lexer =
         window.Base <- position
         let available = min (sourceEnd - position) (source.Length - position)
 
-        if AdvSimd.Arm64.IsSupported && available >= 64 then
+        if
+            available >= 64
+            && (AdvSimd.Arm64.IsSupported
+                || (Sse2.IsSupported && not Vector256.IsHardwareAccelerated))
+        then
             let first =
                 &Unsafe.As<char, uint16>(&Unsafe.AsRef(&MemoryMarshal.GetReference source))
 
             let inline narrow16 (lo: Vector128<uint16>) (hi: Vector128<uint16>) : Vector128<byte> =
-                AdvSimd.ExtractNarrowingSaturateUpper(AdvSimd.ExtractNarrowingSaturateLower lo, hi)
+                if Sse2.IsSupported then
+                    // Saturation keeps non-ASCII code units out of both masks, even
+                    // when their low byte looks like ASCII. Negative int16s become 0.
+                    Sse2.PackUnsignedSaturate(lo.AsInt16(), hi.AsInt16())
+                else
+                    AdvSimd.ExtractNarrowingSaturateUpper(
+                        AdvSimd.ExtractNarrowingSaturateLower lo,
+                        hi
+                    )
 
             let b0 =
                 narrow16
@@ -333,27 +346,7 @@ module Lexer =
             let spaceB = Vector128.Create(byte ' ')
             let tabB = Vector128.Create(byte '\t')
 
-            let bitWeights =
-                Vector128.Create(
-                    1uy,
-                    2uy,
-                    4uy,
-                    8uy,
-                    16uy,
-                    32uy,
-                    64uy,
-                    128uy,
-                    1uy,
-                    2uy,
-                    4uy,
-                    8uy,
-                    16uy,
-                    32uy,
-                    64uy,
-                    128uy
-                )
-
-            let inline identWeighted (v: Vector128<byte>) =
+            let inline ident (v: Vector128<byte>) =
                 let digit = Vector128.LessThanOrEqual(Vector128.Subtract(v, zeroB), nineB)
 
                 let letter =
@@ -362,33 +355,64 @@ module Lexer =
                         twentyFiveB
                     )
 
-                let m =
-                    Vector128.BitwiseOr(
-                        Vector128.BitwiseOr(digit, letter),
-                        Vector128.Equals(v, underscoreB)
+                Vector128.BitwiseOr(
+                    Vector128.BitwiseOr(digit, letter),
+                    Vector128.Equals(v, underscoreB)
+                )
+
+            let inline blank (v: Vector128<byte>) =
+                Vector128.BitwiseOr(Vector128.Equals(v, spaceB), Vector128.Equals(v, tabB))
+
+            if Sse2.IsSupported then
+                let inline bits (v: Vector128<byte>) = uint64 (v.ExtractMostSignificantBits())
+
+                let inline combine v0 v1 v2 v3 =
+                    bits v0 ||| (bits v1 <<< 16) ||| (bits v2 <<< 32) ||| (bits v3 <<< 48)
+
+                window.Ident <- combine (ident b0) (ident b1) (ident b2) (ident b3)
+                window.Space <- combine (blank b0) (blank b1) (blank b2) (blank b3)
+            else
+                let bitWeights =
+                    Vector128.Create(
+                        1uy,
+                        2uy,
+                        4uy,
+                        8uy,
+                        16uy,
+                        32uy,
+                        64uy,
+                        128uy,
+                        1uy,
+                        2uy,
+                        4uy,
+                        8uy,
+                        16uy,
+                        32uy,
+                        64uy,
+                        128uy
                     )
 
-                Vector128.BitwiseAnd(m, bitWeights)
+                let inline identWeighted v =
+                    Vector128.BitwiseAnd(ident v, bitWeights)
 
-            let inline blankWeighted (v: Vector128<byte>) =
-                let m = Vector128.BitwiseOr(Vector128.Equals(v, spaceB), Vector128.Equals(v, tabB))
-                Vector128.BitwiseAnd(m, bitWeights)
+                let inline blankWeighted v =
+                    Vector128.BitwiseAnd(blank v, bitWeights)
 
-            let qId =
-                AdvSimd.Arm64.AddPairwise(
-                    AdvSimd.Arm64.AddPairwise(identWeighted b0, identWeighted b1),
-                    AdvSimd.Arm64.AddPairwise(identWeighted b2, identWeighted b3)
-                )
+                let qId =
+                    AdvSimd.Arm64.AddPairwise(
+                        AdvSimd.Arm64.AddPairwise(identWeighted b0, identWeighted b1),
+                        AdvSimd.Arm64.AddPairwise(identWeighted b2, identWeighted b3)
+                    )
 
-            let qSp =
-                AdvSimd.Arm64.AddPairwise(
-                    AdvSimd.Arm64.AddPairwise(blankWeighted b0, blankWeighted b1),
-                    AdvSimd.Arm64.AddPairwise(blankWeighted b2, blankWeighted b3)
-                )
+                let qSp =
+                    AdvSimd.Arm64.AddPairwise(
+                        AdvSimd.Arm64.AddPairwise(blankWeighted b0, blankWeighted b1),
+                        AdvSimd.Arm64.AddPairwise(blankWeighted b2, blankWeighted b3)
+                    )
 
-            let packed = AdvSimd.Arm64.AddPairwise(qId, qSp).AsUInt64()
-            window.Ident <- packed.GetElement 0
-            window.Space <- packed.GetElement 1
+                let packed = AdvSimd.Arm64.AddPairwise(qId, qSp).AsUInt64()
+                window.Ident <- packed.GetElement 0
+                window.Space <- packed.GetElement 1
         elif Vector512.IsHardwareAccelerated && available >= 64 then
             let first =
                 &Unsafe.As<char, uint16>(&Unsafe.AsRef(&MemoryMarshal.GetReference source))

@@ -1405,6 +1405,36 @@ let private fileTests =
                     with :? FileNotFoundException as error ->
                         Expect.equal error.FileName missing[0] "Report the first input failure.")
             }
+            test "parallel discovery keeps lengths aligned after a narrow directory tree fans out" {
+                withDirectory (fun root ->
+                    write root "Root.cs" "class Root {}" |> ignore
+                    let parent = "a/b/c/d/e"
+                    write root (parent + "/.gitignore") "skip.cs\n" |> ignore
+
+                    for i in 0..31 do
+                        let directory = $"{parent}/dir{i}"
+                        write root (directory + "/skip.cs") "class Ignored {}" |> ignore
+                        write root (directory + "/C.cs") (String(' ', i) + "class C {}") |> ignore
+
+                    let discoverWithLengths jobs =
+                        let struct (files, lengths) =
+                            Discovery.filesWithLengths [| root |] None None false jobs
+
+                        files |> Array.mapi (fun index file -> file.Path, lengths[index])
+
+                    let expected = discoverWithLengths 1
+
+                    Expect.equal
+                        expected.Length
+                        33
+                        "Include the root file and every accepted child."
+
+                    for jobs in [ 2; 7; 12 ] do
+                        Expect.equal
+                            (discoverWithLengths jobs)
+                            expected
+                            "Preserve paths, sizes and order.")
+            }
             test "parallel discovery reports configuration failures in root order" {
                 withDirectory (fun root ->
                     let first = write root "first/a.cs" "class A{}"
@@ -3097,6 +3127,108 @@ let private fileTests =
                             (File.ReadAllBytes(Path.Combine(concurrent, $"{index}.cs")))
                             (File.ReadAllBytes(Path.Combine(sequential, $"{index}.cs")))
                             "Worker buffers reset fully.")
+            }
+            test "parallel checks preserve result order across file size ranges" {
+                withDirectory (fun root ->
+                    for index in 0..63 do
+                        let padding =
+                            match index % 4 with
+                            | 0 -> 180000
+                            | 1 -> 65000
+                            | 2 -> 20000
+                            | _ -> 0
+
+                        let source = String(' ', padding) + $"class C{index}{{}}"
+                        write root ($"{index}.cs") source |> ignore
+
+                    let _, expected = run [| root |] true false false 1
+                    allGood expected
+
+                    Expect.all
+                        expected
+                        (fun result -> result.Changed)
+                        "Every file needs formatting."
+
+                    for jobs in [ 2; 7; 12 ] do
+                        let _, actual = run [| root |] true false false jobs
+                        Expect.equal actual expected "Every input has its own check result.")
+            }
+            test "check workers share a short prefix of expensive files" {
+                for extra in [ 0; 66; 68 ] do
+                    let sortedCount = 12 + extra
+
+                    let lengths =
+                        Array.concat
+                            [
+                                Array.create 12 (96L * 1024L)
+                                Array.create extra (56L * 1024L)
+                                Array.create 512 (38L * 1024L)
+                            ]
+
+                    let order = Array.init lengths.Length id
+
+                    for jobs in [ 5; 7; 8; 11; 12; 17; 24 ] do
+                        let starts = Formatter.checkGroupStarts jobs order lengths sortedCount
+                        let cursors = Array.copy starts
+                        let claims = ResizeArray<int>()
+                        let mutable helpers = 0
+
+                        for worker = jobs - 1 downto 0 do
+                            let mutable cursor =
+                                Formatter.CheckGroupCursor(worker, jobs, starts.Length)
+
+                            let mutable index = cursor.Claim(starts, cursors)
+
+                            while index >= 12 do
+                                claims.Add index
+                                index <- cursor.Claim(starts, cursors)
+
+                            if index >= 0 then
+                                helpers <- helpers + 1
+                                claims.Add index
+
+                            if worker = 0 then
+                                while index >= 0 do
+                                    index <- cursor.Claim(starts, cursors)
+
+                                    if index >= 0 then
+                                        claims.Add index
+
+                        Expect.equal
+                            helpers
+                            ((jobs + 3) / 4)
+                            "Only the first quarter shares the largest files."
+
+                        Expect.sequenceEqual
+                            (Seq.sort claims)
+                            [ 0 .. starts[starts.Length - 1] - 1 ]
+                            "Every position before the shared tail is claimed exactly once."
+            }
+            test "parallel checks cover sparse size ranges and the batched tail" {
+                withDirectory (fun root ->
+                    for index in 0..335 do
+                        let source =
+                            if index < 7 then
+                                String(' ', 50000) + $"class C{index}{{}}"
+                            elif index % 2 = 0 then
+                                String(' ', 4096) + $"class C{index}{{}}"
+                            else
+                                $"class C{index} {{ }}\n"
+
+                        write root ($"{index}.cs") source |> ignore
+
+                    let _, expected = run [| root |] true true false 1
+                    allGood expected
+                    Expect.equal expected.Length 336 "Include the whole tree."
+
+                    Expect.exists
+                        expected
+                        (fun result -> not result.Changed)
+                        "Some files are clean."
+
+                    for jobs in [ 12; 17 ] do
+                        let _, actual = run [| root |] true true false jobs
+                        Expect.equal actual expected "Keep each result in input order.")
             }
             test "CLI reports I/O failures while still processing other files" {
                 withDirectory (fun root ->
