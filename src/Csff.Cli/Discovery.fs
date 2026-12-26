@@ -1831,9 +1831,9 @@ module internal Discovery =
                                     curIsRoot <- false
                                     hasCurrent <- true
                             else
-                                // A worker may still be enumerating the last directory.
-                                // Back off while it finishes or publishes more work.
-                                spinner.SpinOnce()
+                                // Yield as the queue drains, but avoid sleeping for a
+                                // timer tick while the last directory finishes.
+                                spinner.SpinOnce(-1)
 
                         if isNull (Volatile.Read(&firstError)) && localFiles.Count > 1 then
                             localFiles.Sort(inputFileWithLengthComparer)

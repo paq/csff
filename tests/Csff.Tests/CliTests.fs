@@ -3153,6 +3153,61 @@ let private fileTests =
                         let _, actual = run [| root |] true false false jobs
                         Expect.equal actual expected "Every input has its own check result.")
             }
+            test "check workers share a short prefix of expensive files" {
+                // The extra large, cheap files put the sorted prefix just below
+                // or above one fifth of the bytes. Only the first 12 are slow.
+                for extra in [ 0; 66; 68 ] do
+                    let sortedCount = 12 + extra
+
+                    let lengths =
+                        Array.concat
+                            [
+                                Array.create 12 (96L * 1024L)
+                                Array.create extra (56L * 1024L)
+                                Array.create 512 (38L * 1024L)
+                            ]
+
+                    let order = Array.init lengths.Length id
+
+                    for jobs in [ 5; 7; 8; 11; 12; 17; 24 ] do
+                        let starts = Formatter.checkGroupStarts jobs order lengths sortedCount
+                        let cursors = Array.copy starts
+                        let claims = ResizeArray<int>()
+                        let mutable helpers = 0
+
+                        // Let each worker drain cheap files until it gets a slow
+                        // one. Worker zero then finishes any outstanding work.
+                        for worker = jobs - 1 downto 0 do
+                            let mutable cursor =
+                                Formatter.CheckGroupCursor(worker, jobs, starts.Length)
+
+                            let mutable index = cursor.Claim(starts, cursors)
+
+                            while index >= 12 do
+                                claims.Add index
+                                index <- cursor.Claim(starts, cursors)
+
+                            if index >= 0 then
+                                helpers <- helpers + 1
+                                claims.Add index
+
+                            if worker = 0 then
+                                while index >= 0 do
+                                    index <- cursor.Claim(starts, cursors)
+
+                                    if index >= 0 then
+                                        claims.Add index
+
+                        Expect.equal
+                            helpers
+                            ((jobs + 3) / 4)
+                            "Only the first quarter shares the largest files."
+
+                        Expect.sequenceEqual
+                            (Seq.sort claims)
+                            [ 0 .. starts[starts.Length - 1] - 1 ]
+                            "Every position before the shared tail is claimed exactly once."
+            }
             test "parallel checks cover sparse size ranges and the batched tail" {
                 withDirectory (fun root ->
                     // Fewer large files than ranges. The small files carry most of

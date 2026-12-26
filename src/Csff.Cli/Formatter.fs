@@ -1011,7 +1011,8 @@ and [<Sealed; AllowNullLiteral>] internal CommitShard
                 if not (isNull slots[i]) then
                     slots[i].Dispose()
 
-type internal Worker(?fileAccess: FileAccessGate, ?buffers: ArrayPool<byte>) =
+type internal Worker
+    (?fileAccess: FileAccessGate, ?buffers: ArrayPool<byte>, ?reserveWriteBuffers: bool) =
     let fileAccess = defaultArg fileAccess null
     let buffers = defaultArg buffers ArrayPool<byte>.Shared
     let tree = SyntaxTree()
@@ -1071,8 +1072,11 @@ type internal Worker(?fileAccess: FileAccessGate, ?buffers: ArrayPool<byte>) =
     do
         try
             input <- rentPoolBuffer buffers (64 * 1024)
-            output <- rentPoolBuffer buffers (64 * 1024)
-            readBack <- rentPoolBuffer buffers (64 * 1024)
+
+            // Checks never encode a replacement file or read it back before writing.
+            if defaultArg reserveWriteBuffers true then
+                output <- rentPoolBuffer buffers (64 * 1024)
+                readBack <- rentPoolBuffer buffers (64 * 1024)
         with _ ->
             returnPoolBuffer buffers input
             returnPoolBuffer buffers output
@@ -2809,13 +2813,6 @@ module internal Formatter =
         | true, n when n >= 0 -> n
         | _ -> 0
 
-    let private retireLargeWorker fileAccess (buffers: ArrayPool<byte>) (worker: Worker) =
-        if worker.NeedsReset || worker.LastInputLength >= largeFileThreshold then
-            worker.ReleaseBuffers()
-            new Worker(fileAccess, buffers)
-        else
-            worker
-
     let private measureFiles (files: InputFile array) workerCount (links: int array) =
         let lengths = Array.zeroCreate<int64> files.Length
         let mutable cursor = 0
@@ -2955,6 +2952,76 @@ module internal Formatter =
 
     let scheduleOrderWithLengths (files: InputFile array) workerCount (links: int array) =
         scheduleOrderWithKnownLengths files workerCount links null
+
+    let checkGroupStarts workerCount (order: int array) (lengths: int64 array) sortedCount =
+        if workerCount < 4 || sortedCount = 0 then
+            [| 0 |]
+        else
+            let mutable total = 0L
+
+            for i = 0 to sortedCount - 1 do
+                total <- total + min (int64 Array.MaxLength) lengths[order[i]]
+
+            let sortedBytes = total
+
+            for i = sortedCount to order.Length - 1 do
+                total <- total + max 0L lengths[order[i]]
+
+            // Each quarter of the workers covers a fifth of the input bytes.
+            // Stagger starts within each quarter to limit buffer growth unless
+            // large files dominate. The last range joins the shared tail.
+            let width =
+                if sortedBytes > total / 2L then
+                    1
+                else
+                    min 3 (workerCount / 4)
+
+            let starts = Array.zeroCreate<int>(4 * width)
+            let bytesPerGroup = total / 5L / int64 width
+            let mutable assigned = 0L
+            let mutable index = 0
+
+            for group = 1 to starts.Length - 1 do
+                let target = bytesPerGroup * int64 group
+
+                while index < sortedCount && assigned < target do
+                    assigned <- assigned + min (int64 Array.MaxLength) lengths[order[index]]
+                    index <- index + 1
+
+                starts[group] <- index
+
+            starts
+
+    [<Struct; NoEquality; NoComparison>]
+    type CheckGroupCursor =
+        val mutable private group: int
+        val mutable private nextGroup: int
+
+        new(workerIndex: int, workerCount: int, groupCount: int) =
+            let group = workerIndex * groupCount / workerCount
+            let width = max 1 (groupCount / 4)
+            let first = group - group % width
+
+            // Once the initial range is empty, help earlier ranges in the same
+            // quarter. Then advance only forwards, even across empty ranges.
+            {
+                group = group
+                nextGroup = if first = group then group + 1 else first
+            }
+
+        member this.Claim(starts: int array, cursors: int array) =
+            let mutable position = -1
+
+            while this.group < starts.Length - 1 && position < 0 do
+                let current = Interlocked.Increment(&cursors[this.group]) - 1
+
+                if current < starts[this.group + 1] then
+                    position <- current
+                else
+                    this.group <- this.nextGroup
+                    this.nextGroup <- this.group + 1
+
+            position
 
     let cacheDirectory (root: string) =
         let root = Path.GetFullPath root
@@ -3118,6 +3185,16 @@ module internal Formatter =
             else
                 FileAccessGate roots
 
+        let createWorker () =
+            new Worker(fileAccess, buffers, reserveWriteBuffers = not check)
+
+        let retireLargeWorker (worker: Worker) =
+            if worker.NeedsReset || worker.LastInputLength >= largeFileThreshold then
+                worker.ReleaseBuffers()
+                createWorker ()
+            else
+                worker
+
         let inline runGatedLarge
             (wait: bool)
             index
@@ -3149,7 +3226,7 @@ module internal Formatter =
                     if giantWorkers.TryPop(&gWorker) then
                         Interlocked.Decrement(&giantRetained) |> ignore
                     else
-                        gWorker <- new Worker(fileAccess, buffers)
+                        gWorker <- createWorker ()
 
                     workerAssigned <- true
                     unhandedSlot <- null
@@ -3269,40 +3346,13 @@ module internal Formatter =
                     null
 
             // Prefetch requires strictly increasing claims to recycle ring slots.
-            let struct (groupCount, bytesPerGroup) =
-                if check && isNull ring && workerCount >= 4 && sortedCount > 0 then
-                    let mutable total = 0L
-
-                    for i = 0 to sortedCount - 1 do
-                        total <- total + min (int64 Array.MaxLength) lengths[order[i]]
-
-                    let sortedBytes = total
-
-                    for i = sortedCount to order.Length - 1 do
-                        total <- total + max 0L lengths[order[i]]
-
-                    // When large files dominate, keep multiple workers on each
-                    // range to share uneven parse costs. Otherwise stagger their
-                    // starts more finely so fewer buffers grow to the largest size.
-                    let groups = if sortedBytes > total / 2L then 4 else min 12 workerCount
-                    struct (groups, total / 5L * 4L / int64 groups)
+            let starts =
+                if check && isNull ring then
+                    checkGroupStarts workerCount order lengths sortedCount
                 else
-                    struct (1, 0L)
+                    [| 0 |]
 
-            let starts = Array.zeroCreate<int> groupCount
-
-            if groupCount > 1 then
-                let mutable assigned = 0L
-
-                for group = 1 to starts.Length - 1 do
-                    let target = bytesPerGroup * int64 group
-
-                    while nextClaim < sortedCount && assigned < target do
-                        assigned <- assigned + min (int64 Array.MaxLength) lengths[order[nextClaim]]
-                        nextClaim <- nextClaim + 1
-
-                    starts[group] <- nextClaim
-
+            nextClaim <- starts[starts.Length - 1]
             let cursors = Array.copy starts
 
             let prefetchThreads = Array.zeroCreate<Thread> prefetchCount
@@ -3399,30 +3449,24 @@ module internal Formatter =
                         workerCount,
                         (cancellationToken: CancellationToken),
                         fun () ->
-                            let mutable worker = new Worker(fileAccess, buffers)
+                            let mutable worker = createWorker ()
 
                             use _lifetime =
                                 { new IDisposable with
                                     member _.Dispose() = (worker :> IDisposable).Dispose()
                                 }
 
-                            let mutable group =
-                                if starts[starts.Length - 1] = 0 then
-                                    starts.Length - 1
+                            let workerIndex =
+                                if starts.Length = 1 then
+                                    0
                                 else
-                                    Interlocked.Increment(&workerIdSeq) * starts.Length
-                                    / workerCount
+                                    Interlocked.Increment(&workerIdSeq)
+
+                            let mutable cursor =
+                                CheckGroupCursor(workerIndex, workerCount, starts.Length)
 
                             let claimWorkerBatch () =
-                                let mutable position = -1
-
-                                while group < starts.Length - 1 && position < 0 do
-                                    let current = Interlocked.Increment(&cursors[group]) - 1
-
-                                    if current < starts[group + 1] then
-                                        position <- current
-                                    else
-                                        group <- group + 1
+                                let position = cursor.Claim(starts, cursors)
 
                                 if position < 0 then
                                     claimBatch ()
@@ -3482,8 +3526,7 @@ module internal Formatter =
                                                     results
                                                 )
                                             finally
-                                                worker <-
-                                                    retireLargeWorker fileAccess buffers worker
+                                                worker <- retireLargeWorker worker
 
                                         if
                                             not deferredLarge.IsEmpty
@@ -4172,7 +4215,7 @@ module internal Formatter =
                                 let homeShard = wid % ioShards
                                 let homePart = wid % sPartitions
                                 let shardObj = shards[homeShard]
-                                let mutable worker = new Worker(fileAccess, buffers)
+                                let mutable worker = createWorker ()
 
                                 use _lifetime =
                                     { new IDisposable with
@@ -4217,8 +4260,7 @@ module internal Formatter =
                                                     results
                                                 )
                                             finally
-                                                worker <-
-                                                    retireLargeWorker fileAccess buffers worker
+                                                worker <- retireLargeWorker worker
 
                                     let mutable keepWorking = true
                                     let mutable tailSpins = 0
